@@ -1,9 +1,15 @@
 name: Baby Prediction Build
 
 on:
+  pull_request:
+    paths:
+      - 'platform/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/platform-build.yml'
   push:
     branches:
-      - platform-foundation
+      - release/goodnews-family-memories-candidate
   workflow_dispatch:
 
 jobs:
@@ -12,12 +18,32 @@ jobs:
     defaults:
       run:
         working-directory: platform
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-build-placeholder-key
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: platform/package.json
-      - run: npm install
+          cache-dependency-path: platform/package-lock.json
+      - run: npm ci
+      - name: Type-check the Next.js application
+        run: npx tsc --noEmit
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Test account deletion cleanup utilities
+        run: deno test supabase/functions/delete-account/account-deletion-utils.test.ts
+      - name: Type-check all Supabase Edge Functions
+        run: >-
+          deno check --node-modules-dir=auto
+          supabase/functions/delete-account/index.ts
+          supabase/functions/create-memory-invitation/index.ts
+          supabase/functions/accept-memory-invitation/index.ts
+          supabase/functions/create-memory-share/index.ts
+          supabase/functions/resolve-memory-share/index.ts
+          supabase/functions/revoke-memory-share/index.ts
       - run: npm run build
