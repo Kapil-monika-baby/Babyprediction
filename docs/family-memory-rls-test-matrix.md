@@ -90,4 +90,4 @@ The product default is changing from opt-in sharing to a family album:
 | Accepted member reads private memory media and Storage object | Deny |
 | Guest share link opens only the specifically shared memory | Allow only through the share endpoint; no timeline membership |
 
-**Migration status:** file committed to the feature branch only. It has not been applied to staging or production. The policy-level and data-backfill checks must pass on staging before release approval.
+**Migration status:** applied successfully to isolated staging project `qjptrkmsfgiwgilkycbd` on 2026-12-01. Verification confirmed the existing row was backfilled from `private` to `shared`, and the `visibility` column default is now `'shared'::text`. No production database was modified. The authenticated owner/member/private/media/Storage acceptance matrix still needs to be exercised against staging before release approval.
