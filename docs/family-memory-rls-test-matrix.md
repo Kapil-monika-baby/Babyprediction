@@ -61,3 +61,33 @@ No passwords, access tokens, service-role keys, private media URLs, or memory ca
 **Do not release to production yet.** The confirmed private-memory and privilege issues are fixed in staging and committed to PR #10, but end-to-end account deletion failure/retry, unverified-email acceptance, direct Storage delete/download API checks, and latest-branch game regression remain unverified. The account-deletion function also needs a session-revocation/retry design review: Supabase documents that deleting a user does not immediately invalidate already-issued JWT access tokens. Production schema, data, functions and app deployment remain untouched.
 
 Related staging report: [family-memory-staging-status-2026-10-27.md](family-memory-staging-status-2026-10-27.md)
+
+
+## Family-album visibility change (proposed; branch-only)
+
+The product default is changing from opt-in sharing to a family album:
+
+- Existing rows that were `private` under the old composer default are migrated to `shared`. The old composer did not offer a private option, so these rows were not explicit privacy choices.
+- New memories default to `shared` in both the database and composer.
+- The composer offers an explicit `private` option. Private memories remain visible only to their author and timeline owner; accepted members cannot read them.
+- Accepted members can read all shared memories and their own private memories.
+- Unrelated accounts remain denied.
+- One-memory guest links remain separate from timeline membership and do not grant timeline access.
+
+### Required staging acceptance checks
+
+| Scenario | Expected result |
+|---|---|
+| Existing memory created before this migration | Visible to all accepted members after migration |
+| Existing memory explicitly retained as private in a future version | Hidden from other accepted members |
+| New memory with default composer choice | Stored as shared and visible to accepted members |
+| New memory explicitly marked private | Hidden from other accepted members |
+| Author reads own private memory | Allow |
+| Timeline owner reads a member's private memory | Allow |
+| Accepted member reads another member's private memory | Deny / zero rows |
+| Unrelated account reads any timeline memory | Deny / zero rows |
+| Accepted member reads shared memory media and Storage object | Allow |
+| Accepted member reads private memory media and Storage object | Deny |
+| Guest share link opens only the specifically shared memory | Allow only through the share endpoint; no timeline membership |
+
+**Migration status:** file committed to the feature branch only. It has not been applied to staging or production. The policy-level and data-backfill checks must pass on staging before release approval.
