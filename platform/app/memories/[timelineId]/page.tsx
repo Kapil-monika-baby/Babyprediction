@@ -37,19 +37,15 @@ export default function MemoryTimelinePage() {
   const [inviting, setInviting] = useState(false);
   const [sharingMemory, setSharingMemory] = useState('');
   const [shareLinks, setShareLinks] = useState<Record<string, MemoryShare>>({});
+  const [showComposer, setShowComposer] = useState(false);
 
   const load = useCallback(async () => {
-    // Clear prior timeline state before checking access. This prevents controls
-    // from a previously loaded timeline lingering if the next timeline is denied.
     setLoading(true); setError(''); setNotice(''); setAccessDenied(false);
     setTimeline(null); setItems([]); setMedia({}); setShareLinks({});
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) { window.location.replace('/login?next=' + encodeURIComponent('/memories/' + timelineId)); return; }
     setCurrentUser(user.id);
     const { data: timelineData, error: timelineError } = await supabase.from('memory_timelines').select('id,title,owner_id').eq('id', timelineId).single();
-    // A readable timeline row alone is not proof of authorization. Check the
-    // database's owner-or-accepted-member helper before rendering any private
-    // content or controls. Pending/revoked invitations do not grant access.
     const { data: isMember, error: membershipError } = timelineData
       ? await supabase.rpc('is_memory_timeline_member', { p_timeline_id: timelineId })
       : { data: false, error: null };
@@ -119,7 +115,7 @@ export default function MemoryTimelinePage() {
         setError('The media upload could not be registered. Please retry.'); setSaving(false); return;
       }
     }
-    setCaption(''); setKind('story'); setMilestone(''); setFile(null);
+    setCaption(''); setKind('story'); setMilestone(''); setFile(null); setShowComposer(false);
     const input = document.getElementById('memory-file') as HTMLInputElement | null;
     if (input) input.value = '';
     setNotice('Memory saved privately.'); setSaving(false); await load();
@@ -206,53 +202,87 @@ export default function MemoryTimelinePage() {
     setNotice('Memory deleted.'); await load();
   }
 
+  const groupedItems = items.reduce<Record<string, Memory[]>>((groups, item) => {
+    const date = new Date(item.occurred_on + 'T12:00:00');
+    const label = date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    (groups[label] ||= []).push(item);
+    return groups;
+  }, {});
+  const photoCount = items.filter(item => item.kind === 'photo' || item.kind === 'video').length;
+  const milestoneCount = items.filter(item => item.kind === 'milestone').length;
+
+  const languagePicker = <label className="flex items-center gap-2 rounded-full border border-[#e7e0d6] bg-white/75 px-3 py-2 text-xs font-semibold text-[#777b70]"><span>{t('language')}</span><select aria-label={t('language')} value={language} onChange={e => setLanguage(e.target.value as (typeof MEMORY_LANGUAGES)[number]['code'])} className="max-w-[7rem] bg-transparent text-xs font-semibold text-[#343b32]">{MEMORY_LANGUAGES.map(item => <option key={item.code} value={item.code}>{item.nativeName}</option>)}</select></label>;
+
   if (accessDenied) {
-    return <main className="min-h-screen bg-[#fffaf7] px-4 py-8 text-slate-900 sm:px-6 sm:py-12"><div className="mx-auto max-w-4xl">
-      <div className="flex items-center justify-between gap-3"><Link href="/memories" className="text-sm font-semibold text-slate-500 hover:text-slate-800">{t('allTimelines')}</Link><label className="flex items-center gap-2 text-xs font-semibold text-slate-600"><span>{t('language')}</span><select aria-label={t('language')} value={language} onChange={e => setLanguage(e.target.value as (typeof MEMORY_LANGUAGES)[number]['code'])} className="rounded-lg border border-slate-200 bg-white px-2 py-2">{MEMORY_LANGUAGES.map(item => <option key={item.code} value={item.code}>{item.nativeName}</option>)}</select></label></div>
-      <header className="mt-6 rounded-[2rem] bg-gradient-to-br from-rose-100 via-orange-50 to-amber-100 p-7 sm:p-9"><p className="text-xs font-bold uppercase tracking-[.22em] text-rose-700">{t('familyStory')}</p><h1 className="mt-3 text-3xl font-black sm:text-4xl">{t('memories')}</h1><p className="mt-3 max-w-2xl leading-7 text-slate-700">{t('privateIntro')}</p></header>
-      <div role="alert" className="mt-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error || 'This timeline is unavailable, or you do not have permission to view it.'}</div>
+    return <main className="min-h-screen bg-[#f8f5ef] px-4 py-8 text-[#343b32]"><div className="mx-auto max-w-4xl">
+      <div className="flex items-center justify-between"><Link href="/memories" className="text-sm font-semibold text-[#777b70]">← {t('allTimelines')}</Link>{languagePicker}</div>
+      <section className="mt-8 rounded-[2rem] border border-[#e8e1d7] bg-[#fffdf9] p-8 sm:p-12"><p className="text-[10px] font-bold uppercase tracking-[.2em] text-[#a17d6e]">GOODNEWS BABY · PRIVATE FAMILY JOURNAL</p><h1 className="mt-4 font-serif text-4xl">{t('memories')}</h1><div role="alert" className="mt-7 rounded-2xl border border-[#e8c5bd] bg-[#fff4ef] p-5 text-sm leading-6 text-[#8b4037]">{error || 'This timeline is unavailable, or you do not have permission to view it.'}</div><Link href="/memories" className="mt-6 inline-flex rounded-full bg-[#424c3e] px-5 py-3 text-sm font-semibold text-white">{t('allTimelines')}</Link></section>
     </div></main>;
   }
 
-  return <main className="min-h-screen bg-[#fffaf7] px-4 py-8 text-slate-900 sm:px-6 sm:py-12"><div className="mx-auto max-w-4xl">
-    <div className="flex items-center justify-between gap-3"><Link href="/memories" className="text-sm font-semibold text-slate-500 hover:text-slate-800">{t('allTimelines')}</Link><label className="flex items-center gap-2 text-xs font-semibold text-slate-600"><span>{t('language')}</span><select aria-label={t('language')} value={language} onChange={e => setLanguage(e.target.value as (typeof MEMORY_LANGUAGES)[number]['code'])} className="rounded-lg border border-slate-200 bg-white px-2 py-2">{MEMORY_LANGUAGES.map(item => <option key={item.code} value={item.code}>{item.nativeName}</option>)}</select></label></div>
-    <header className="mt-6 rounded-[2rem] bg-gradient-to-br from-rose-100 via-orange-50 to-amber-100 p-7 sm:p-9"><p className="text-xs font-bold uppercase tracking-[.22em] text-rose-700">{t('familyStory')}</p><h1 className="mt-3 text-3xl font-black sm:text-4xl">{timeline?.title ?? 'Memories'}</h1><p className="mt-3 max-w-2xl leading-7 text-slate-700">{t('privateIntro')}</p></header>
-    {error && <div role="alert" className="mt-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
-    {notice && <div role="status" className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">{notice}</div>}
-    {!accessDenied && timeline?.owner_id === currentUser && <section className="mt-7 rounded-3xl bg-white p-6 shadow-sm ring-1 ring-amber-100 sm:p-7">
-      <h2 className="text-xl font-extrabold">{t('inviteFamily')}</h2>
-      <p className="mt-2 text-sm leading-6 text-slate-600">{t('inviteDescription')}</p>
-      <form onSubmit={createInvitation} className="mt-4 flex flex-col gap-3 sm:flex-row">
-        <label htmlFor="memory-invite-email" className="sr-only">Family member email address</label>
-        <input id="memory-invite-email" type="email" autoComplete="email" required maxLength={320} value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder="family.member@example.com" className="min-w-0 flex-1 rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100"/>
-        <button disabled={inviting || loading} className="rounded-xl bg-amber-500 px-5 py-3 font-bold text-white hover:bg-amber-600 disabled:opacity-50">{inviting ? t('creatingInvite') : t('createInvite')}</button>
+  return <main className="min-h-screen overflow-hidden bg-[#f8f5ef] text-[#343b32]">
+    <div className="pointer-events-none fixed inset-x-0 top-0 -z-0 h-[34rem] bg-[radial-gradient(ellipse_at_15%_0%,rgba(224,190,177,.38),transparent_48%),radial-gradient(ellipse_at_90%_10%,rgba(207,220,202,.58),transparent_42%)]"/>
+    <div className="relative mx-auto max-w-6xl px-4 pb-28 pt-5 sm:px-6 sm:pt-8">
+      <nav className="flex items-center justify-between gap-3"><Link href="/memories" className="text-sm font-semibold text-[#777b70] hover:text-[#343b32]">← {t('allTimelines')}</Link>{languagePicker}</nav>
+
+      <header className="relative mt-7 overflow-hidden rounded-[2rem] border border-white/70 bg-[#e9ded2] shadow-[0_24px_70px_rgba(72,67,54,.08)] sm:rounded-[2.5rem]">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_83%_25%,rgba(255,255,255,.72),transparent_27%),linear-gradient(115deg,#f4e9df,#e9d9ce_58%,#d6dfd0)]"/>
+        <div className="absolute -right-12 -top-20 h-72 w-72 rounded-full border border-white/50 sm:right-16 sm:top-[-9rem] sm:h-[32rem] sm:w-[32rem]"/>
+        <div className="relative max-w-3xl px-6 py-9 sm:px-11 sm:py-12">
+          <div className="flex flex-wrap items-center gap-2"><span className="rounded-full border border-white/70 bg-white/50 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.16em] text-[#80685a]">A private family journal</span><span className="text-xs text-[#777b70]">Only your invited family can see this</span></div>
+          <h1 className="mt-5 max-w-2xl font-serif text-4xl leading-[1.04] tracking-[-.04em] text-[#343b32] sm:text-6xl">{timeline?.title ?? 'Your family story'}</h1>
+          <p className="mt-4 max-w-xl text-sm leading-7 text-[#62685c] sm:text-base">{t('privateIntro')}</p>
+          <div className="mt-7 flex flex-wrap gap-3"><button type="button" onClick={() => setShowComposer(true)} className="inline-flex min-h-12 items-center gap-2 rounded-full bg-[#424c3e] px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-[#424c3e]/15 hover:bg-[#303a2e]"><span className="text-lg">＋</span>{t('addMemory')}</button><a href="#journal" className="inline-flex min-h-12 items-center rounded-full border border-white/80 bg-white/50 px-5 py-3 text-sm font-semibold text-[#62685c] hover:bg-white/80">Explore journal ↓</a></div>
+        </div>
+        <div className="absolute bottom-5 right-8 hidden font-serif text-5xl italic text-[#8a7868]/60 lg:block">every little moment</div>
+      </header>
+
+      {error && <div role="alert" className="mt-5 rounded-2xl border border-[#e8c5bd] bg-[#fff4ef] p-4 text-sm leading-6 text-[#8b4037]">{error}</div>}
+      {notice && <div role="status" className="mt-5 rounded-2xl border border-[#d4dfd0] bg-[#f0f5ed] p-4 text-sm leading-6 text-[#465842]">{notice}</div>}
+
+      <section className="mt-6 grid grid-cols-3 gap-3 sm:gap-4">
+        <div className="rounded-2xl border border-[#e8e1d7] bg-[#fffdf9] p-4 sm:rounded-3xl sm:p-5"><p className="font-serif text-3xl text-[#343b32]">{loading ? '—' : items.length}</p><p className="mt-1 text-[10px] font-bold uppercase tracking-[.13em] text-[#8a8d82] sm:text-xs">Memories</p></div>
+        <div className="rounded-2xl border border-[#e8e1d7] bg-[#fffdf9] p-4 sm:rounded-3xl sm:p-5"><p className="font-serif text-3xl text-[#343b32]">{loading ? '—' : photoCount}</p><p className="mt-1 text-[10px] font-bold uppercase tracking-[.13em] text-[#8a8d82] sm:text-xs">Photos & videos</p></div>
+        <div className="rounded-2xl border border-[#e8e1d7] bg-[#fffdf9] p-4 sm:rounded-3xl sm:p-5"><p className="font-serif text-3xl text-[#343b32]">{loading ? '—' : milestoneCount}</p><p className="mt-1 text-[10px] font-bold uppercase tracking-[.13em] text-[#8a8d82] sm:text-xs">Milestones</p></div>
+      </section>
+
+      {timeline?.owner_id === currentUser && <details className="group mt-5 overflow-hidden rounded-[1.7rem] border border-[#e8e1d7] bg-[#fffdf9]">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-5 sm:p-6"><span className="flex items-center gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#eaf0e6] text-xl">♡</span><span><span className="block font-serif text-xl text-[#343b32]">{t('inviteFamily')}</span><span className="mt-1 block text-xs text-[#8a8d82]">Bring grandparents and the people you love into this journal</span></span></span><span className="text-xl text-[#8a8d82] transition group-open:rotate-180">⌄</span></summary>
+        <div className="border-t border-[#eee8df] px-5 pb-5 pt-4 sm:px-6 sm:pb-6"><p className="max-w-2xl text-sm leading-6 text-[#777b70]">{t('inviteDescription')}</p>
+          <form onSubmit={createInvitation} className="mt-4 flex flex-col gap-3 sm:flex-row"><label htmlFor="memory-invite-email" className="sr-only">Family member email address</label><input id="memory-invite-email" type="email" autoComplete="email" required maxLength={320} value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder="family.member@example.com" className="min-h-12 min-w-0 flex-1 rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"/><button disabled={inviting || loading} className="min-h-12 rounded-xl bg-[#424c3e] px-5 py-3 text-sm font-semibold text-white hover:bg-[#303a2e] disabled:opacity-50">{inviting ? t('creatingInvite') : t('createInvite')}</button></form>
+          {inviteLink && <div className="mt-4 rounded-2xl bg-[#f2f4ed] p-4"><label htmlFor="memory-invite-link" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('inviteLinkLabel')}</label><input id="memory-invite-link" readOnly value={inviteLink} onFocus={e => e.currentTarget.select()} className="mt-2 w-full rounded-lg border border-[#dfe5d9] bg-white px-3 py-3 text-xs"/><button type="button" onClick={() => void copyInvitationLink()} className="mt-3 rounded-full bg-[#424c3e] px-4 py-2.5 text-xs font-semibold text-white">{t('copyInvite')}</button></div>}
+        </div>
+      </details>}
+
+      <section id="journal" className="mt-10 scroll-mt-6 sm:mt-14">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[.2em] text-[#a17d6e]">The story so far</p><h2 className="mt-2 font-serif text-3xl text-[#343b32] sm:text-4xl">{t('timeline')}</h2></div><span className="rounded-full border border-[#e5ded3] bg-white/70 px-4 py-2 text-xs font-semibold text-[#777b70]">{loading ? 'Loading…' : items.length + (items.length === 1 ? ' moment' : ' moments')}</span></div>
+
+        {loading ? <div className="space-y-5"><div className="h-64 animate-pulse rounded-[1.8rem] bg-white/70"/><div className="h-64 animate-pulse rounded-[1.8rem] bg-white/70"/></div>
+        : items.length === 0 ? <div className="overflow-hidden rounded-[2rem] border border-[#e8e1d7] bg-[#fffdf9]"><div className="grid md:grid-cols-[1fr_.85fr]"><div className="px-7 py-9 sm:px-10 sm:py-12"><p className="text-[10px] font-bold uppercase tracking-[.2em] text-[#a17d6e]">Every family has a first page</p><h3 className="mt-4 font-serif text-3xl leading-tight text-[#343b32] sm:text-4xl">{t('firstMemory')}</h3><p className="mt-4 max-w-md text-sm leading-7 text-[#777b70]">{t('firstMemoryDescription')}</p><button type="button" onClick={() => setShowComposer(true)} className="mt-7 rounded-full bg-[#424c3e] px-6 py-3 text-sm font-semibold text-white">{t('addMemory')} ↗</button></div><div className="relative min-h-56 bg-[linear-gradient(145deg,#e8d8cc,#f2e8dc_52%,#d6dfd0)]"><div className="absolute left-[20%] top-[13%] h-44 w-36 rotate-[-8deg] rounded-lg border-[8px] border-white/90 bg-[linear-gradient(145deg,#c7b19f,#f3e7d8_50%,#aab69f)] shadow-xl"/><div className="absolute left-[47%] top-[24%] h-44 w-36 rotate-[8deg] rounded-lg border-[8px] border-white/90 bg-[linear-gradient(145deg,#e7c7b6,#d4d9c8_60%,#a18b7c)] shadow-xl"/></div></div></div>
+        : <div className="space-y-10">{Object.entries(groupedItems).map(([month, monthItems]) => <div key={month}><div className="mb-4 flex items-center gap-4"><h3 className="font-serif text-2xl text-[#69705f]">{month}</h3><div className="h-px flex-1 bg-[#e4ddd2]"/><span className="text-[10px] font-bold uppercase tracking-[.12em] text-[#9a9b91]">{monthItems.length} {monthItems.length === 1 ? 'moment' : 'moments'}</span></div><div className="grid gap-5 md:grid-cols-2">{monthItems.map(item => <article key={item.id} className="group overflow-hidden rounded-[1.7rem] border border-[#e8e1d7] bg-[#fffdf9] shadow-[0_12px_35px_rgba(60,60,45,.045)] transition hover:shadow-[0_18px_42px_rgba(60,60,45,.09)]">
+          {media[item.id] ? (item.kind === 'video' ? <div className="relative bg-[#e9e4dc]"><video controls preload="metadata" src={media[item.id]} className="max-h-[34rem] w-full object-contain"/><span className="absolute left-4 top-4 rounded-full bg-white/85 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.12em] text-[#62685c]">Video memory</span></div> : <div className="overflow-hidden bg-[#eee9e1]"><img src={media[item.id]} alt="Family memory" className="max-h-[34rem] w-full object-contain transition duration-300"/></div>) : <div className={`flex min-h-36 items-center justify-center ${item.kind === 'milestone' ? 'bg-[#e9eee4]' : 'bg-[#f1e8df]'}`}><span className="font-serif text-5xl text-[#9a8879]">{item.kind === 'milestone' ? '✧' : '“ ”'}</span></div>}
+          <div className="p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded-full bg-[#f0eee7] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.12em] text-[#69705f]">{item.kind === 'milestone' ? item.milestone_type || t('milestone') : item.kind}</span><time className="text-xs text-[#92948a]">{new Date(item.occurred_on + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</time></div>
+            {item.kind === 'milestone' && item.milestone_type && <h4 className="mt-4 font-serif text-2xl text-[#343b32]">{item.milestone_type}</h4>}
+            {item.caption && <p className="mt-4 whitespace-pre-wrap break-words font-serif text-base leading-7 text-[#555d50]">{item.caption}</p>}
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#eee8df] pt-4"><span className="text-[11px] text-[#9a9b91]">A moment worth keeping</span>{(timeline?.owner_id === currentUser || item.created_by === currentUser) && <button type="button" onClick={() => void deleteMemory(item)} className="text-xs font-semibold text-[#a45f55] hover:text-[#813e36]">{t('deleteMemory')}</button>}</div>
+            {timeline?.owner_id === currentUser && <details className="mt-4 rounded-xl border border-[#e5e8df] bg-[#f7f8f3] p-3"><summary className="cursor-pointer list-none text-xs font-bold text-[#626c5a]">Share this one memory <span className="float-right">＋</span></summary><p className="mt-2 text-xs leading-5 text-[#7d8476]">{t('shareNote')}</p>{shareLinks[item.id] ? <>{shareLinks[item.id].url ? <><input aria-label="Private guest link" readOnly value={shareLinks[item.id].url} onFocus={e => e.currentTarget.select()} className="mt-3 w-full rounded-lg border border-[#dfe5d9] bg-white px-3 py-2.5 text-xs"/><button type="button" onClick={() => void copyMemoryShare(item.id)} className="mt-2 mr-4 text-xs font-bold text-[#52634b] underline">{t('copyGuestLink')}</button></> : <p className="mt-2 text-xs text-[#69705f]">An active guest link exists. Its URL was shown only when it was created.</p>}<button type="button" onClick={() => void revokeMemoryShare(item.id)} className="mt-2 text-xs font-bold text-[#a45f55] underline">{t('revokeAccess')}</button></> : <button type="button" disabled={sharingMemory === item.id} onClick={() => void createMemoryShare(item)} className="mt-3 rounded-full bg-[#424c3e] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{sharingMemory === item.id ? t('creatingGuestLink') : t('createGuestLink')}</button>}</details>}
+          </div>
+        </article>)}</div></div>)}</div>}
+      </section>
+      <p className="mt-12 border-t border-[#e7e0d6] pt-6 text-center text-xs leading-6 text-[#8a8d82]">{t('privateFooter')}</p>
+    </div>
+
+    <button type="button" onClick={() => setShowComposer(true)} aria-label={t('addMemory')} className="fixed bottom-5 right-5 z-30 flex h-14 items-center gap-2 rounded-full bg-[#424c3e] px-5 text-sm font-semibold text-white shadow-[0_12px_35px_rgba(39,50,35,.28)] hover:bg-[#303a2e] sm:bottom-8 sm:right-8"><span className="text-xl">＋</span><span>{t('addMemory')}</span></button>
+
+    {showComposer && <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#273027]/50 p-0 backdrop-blur-sm sm:items-center sm:p-5" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setShowComposer(false); }}>
+      <form onSubmit={addMemory} className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-[2rem] border border-white/70 bg-[#fffdf9] p-6 shadow-2xl sm:rounded-[2rem] sm:p-8">
+        <div className="flex items-start justify-between gap-4"><div><p className="text-[10px] font-bold uppercase tracking-[.2em] text-[#a17d6e]">Save a little moment</p><h2 className="mt-2 font-serif text-3xl text-[#343b32]">{t('addMemory')}</h2><p className="mt-2 text-sm leading-6 text-[#777b70]">{t('addMemoryDescription')}</p></div><button type="button" aria-label="Close" onClick={() => setShowComposer(false)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f1eee7] text-lg text-[#62685c]">×</button></div>
+        <div className="mt-6 grid gap-4 sm:grid-cols-2"><div><label htmlFor="memory-kind" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('memoryType')}</label><select id="memory-kind" value={kind} onChange={e => setKind(e.target.value)} className="mt-2 min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"><option value="story">{t('writtenStory')}</option><option value="milestone">{t('milestone')}</option><option value="photo">{t('photo')}</option><option value="video">{t('video')}</option></select></div><div><label htmlFor="memory-date" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('dateHappened')}</label><input id="memory-date" type="date" value={occurredOn} onChange={e => setOccurredOn(e.target.value)} required className="mt-2 min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"/></div>
+        {kind === 'milestone' && <div className="sm:col-span-2"><label htmlFor="memory-milestone" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('milestoneName')}</label><input id="memory-milestone" value={milestone} onChange={e => setMilestone(e.target.value)} maxLength={80} placeholder="First smile, first steps…" className="mt-2 min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"/></div>}
+        {(kind === 'photo' || kind === 'video') && <div className="sm:col-span-2"><label htmlFor="memory-file" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{kind === 'photo' ? t('choosePhoto') : t('chooseVideo')}</label><input id="memory-file" type="file" accept={kind === 'photo' ? 'image/jpeg,image/png,image/webp' : 'video/mp4,video/quicktime'} onChange={onFileChange} className="mt-2 block min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white p-3 text-sm file:mr-3 file:rounded-full file:border-0 file:bg-[#edf1e9] file:px-4 file:py-2 file:font-semibold file:text-[#52634b]"/><p className="mt-2 text-xs text-[#8a8d82]">JPG, PNG, WebP, MP4 or MOV · up to 50 MB.</p></div>}
+        <div className="sm:col-span-2"><label htmlFor="memory-caption" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('captionStory')}</label><textarea id="memory-caption" value={caption} onChange={e => setCaption(e.target.value)} maxLength={5000} rows={4} placeholder={t('captionPlaceholder')} className="mt-2 w-full resize-y rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base leading-6 text-[#343b32]"/></div></div>
+        <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end"><button type="button" onClick={() => setShowComposer(false)} className="min-h-12 rounded-full border border-[#e4ddd2] px-6 py-3 text-sm font-semibold text-[#62685c]">Cancel</button><button disabled={saving || loading || !timeline} className="min-h-12 rounded-full bg-[#424c3e] px-7 py-3 text-sm font-semibold text-white disabled:opacity-50">{saving ? t('saving') : t('savePrivate')}</button></div>
       </form>
-      {inviteLink && <div className="mt-4 rounded-2xl bg-amber-50 p-4">
-        <label htmlFor="memory-invite-link" className="block text-sm font-bold">{t('inviteLinkLabel')}</label>
-        <input id="memory-invite-link" readOnly value={inviteLink} onFocus={e => e.currentTarget.select()} className="mt-2 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm"/>
-        <button type="button" onClick={() => void copyInvitationLink()} className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-700">{t('copyInvite')}</button>
-      </div>}
-    </section>}
-    {!loading && !error && !accessDenied && timeline && <><section className="mt-7 rounded-3xl bg-white p-6 shadow-sm ring-1 ring-rose-100 sm:p-7">
-      <h2 className="text-xl font-extrabold">{t('addMemory')}</h2><p className="mt-1 text-sm text-slate-600">{t('addMemoryDescription')}</p>
-      <form onSubmit={addMemory} className="mt-5 grid gap-4 sm:grid-cols-2">
-        <div><label htmlFor="memory-kind" className="block text-sm font-bold">{t('memoryType')}</label><select id="memory-kind" value={kind} onChange={e => setKind(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3"><option value="story">{t('writtenStory')}</option><option value="milestone">{t('milestone')}</option><option value="photo">{t('photo')}</option><option value="video">{t('video')}</option></select></div>
-        <div><label htmlFor="memory-date" className="block text-sm font-bold">{t('dateHappened')}</label><input id="memory-date" type="date" value={occurredOn} onChange={e => setOccurredOn(e.target.value)} required className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3"/></div>
-        {kind === 'milestone' && <div className="sm:col-span-2"><label htmlFor="memory-milestone" className="block text-sm font-bold">{t('milestoneName')}</label><input id="memory-milestone" value={milestone} onChange={e => setMilestone(e.target.value)} maxLength={80} placeholder="First smile, first steps…" className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3"/></div>}
-        {(kind === 'photo' || kind === 'video') && <div className="sm:col-span-2"><label htmlFor="memory-file" className="block text-sm font-bold">{kind === 'photo' ? t('choosePhoto') : t('chooseVideo')}</label><input id="memory-file" type="file" accept={kind === 'photo' ? 'image/jpeg,image/png,image/webp' : 'video/mp4,video/quicktime'} onChange={onFileChange} className="mt-2 block w-full rounded-xl border border-slate-200 p-3 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-rose-50 file:px-3 file:py-2 file:font-bold file:text-rose-700"/><p className="mt-1 text-xs text-slate-500">JPG, PNG, WebP, MP4 or MOV · up to 50 MB.</p></div>}
-        <div className="sm:col-span-2"><label htmlFor="memory-caption" className="block text-sm font-bold">{t('captionStory')}</label><textarea id="memory-caption" value={caption} onChange={e => setCaption(e.target.value)} maxLength={5000} rows={4} placeholder={t('captionPlaceholder')} className="mt-2 w-full resize-y rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-rose-400 focus:ring-2 focus:ring-rose-100"/></div>
-        <div className="sm:col-span-2"><button disabled={saving || loading || !timeline} className="w-full rounded-xl bg-slate-900 px-4 py-3 font-bold text-white hover:bg-slate-700 disabled:opacity-50">{saving ? t('saving') : t('savePrivate')}</button></div>
-      </form>
-    </section>
-    <section className="mt-8"><div className="flex items-center justify-between"><h2 className="text-2xl font-black">{t('timeline')}</h2><span className="text-sm text-slate-500">{items.length} {items.length === 1 ? 'memory' : 'memories'}</span></div>
-      {loading ? <p className="mt-5 text-sm text-slate-500">{t('loadingTimeline')}</p> : items.length === 0 ? <div className="mt-4 rounded-3xl border border-dashed border-rose-200 bg-white/70 p-8 text-center"><div className="text-4xl">✨</div><h3 className="mt-3 font-bold">{t('firstMemory')}</h3><p className="mt-2 text-sm text-slate-600">{t('firstMemoryDescription')}</p></div> : <div className="mt-5 grid gap-4 sm:grid-cols-2">{items.map(item => <article key={item.id} className="overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-rose-100">
-        {media[item.id] && (item.kind === 'video' ? <video controls preload="metadata" src={media[item.id]} className="max-h-72 w-full bg-slate-100 object-contain"/> : <img src={media[item.id]} alt="Family memory" className="h-auto max-h-[32rem] w-full bg-rose-50 object-contain"/> )}
-        <div className="p-5"><div className="flex items-center justify-between gap-2"><span className="rounded-full bg-rose-50 px-3 py-1 text-xs font-bold capitalize text-rose-700">{item.kind === 'milestone' ? item.milestone_type || t('milestone') : item.kind}</span><time className="text-xs text-slate-500">{new Date(item.occurred_on + 'T12:00:00').toLocaleDateString()}</time></div>
-        {item.caption && <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{item.caption}</p>}
-        {timeline?.owner_id === currentUser && <div className="mt-4 rounded-xl border border-amber-100 bg-amber-50 p-3"><p className="text-xs font-bold text-amber-900">{t('shareOne')}</p>{shareLinks[item.id] ? <>{shareLinks[item.id].url ? <><input aria-label="Private guest link" readOnly value={shareLinks[item.id].url} onFocus={e => e.currentTarget.select()} className="mt-2 w-full rounded-lg border border-amber-200 bg-white px-2 py-2 text-xs"/><button onClick={() => void copyMemoryShare(item.id)} className="mt-2 mr-4 text-xs font-bold text-slate-800 underline">{t('copyGuestLink')}</button></> : <p className="mt-2 text-xs text-slate-700">An active guest link exists. Its URL was shown only when it was created.</p>}<button onClick={() => void revokeMemoryShare(item.id)} className="mt-2 text-xs font-bold text-red-700 underline">{t('revokeAccess')}</button></> : <button disabled={sharingMemory === item.id} onClick={() => void createMemoryShare(item)} className="mt-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{sharingMemory === item.id ? t('creatingGuestLink') : t('createGuestLink')}</button>}<p className="mt-2 text-[11px] leading-4 text-slate-600">{t('shareNote')}</p></div>}
-        {(timeline?.owner_id === currentUser || item.created_by === currentUser) && <button onClick={() => void deleteMemory(item)} className="mt-4 text-sm font-bold text-red-600 hover:text-red-800">{t('deleteMemory')}</button>}</div></article>)}</div>}
-    </section>
-    <p className="mt-8 text-center text-xs leading-5 text-slate-500">{t('privateFooter')}</p>
-    </>}
-  </div></main>;
+    </div>}
+  </main>;
 }
