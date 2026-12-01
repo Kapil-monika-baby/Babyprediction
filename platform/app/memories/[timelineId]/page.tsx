@@ -189,6 +189,26 @@ export default function MemoryTimelinePage() {
     setNotice('Guest access to this memory has been revoked.');
   }
 
+  async function changeMemoryVisibility(memory: Memory) {
+    if (timeline?.owner_id !== currentUser || saving) return;
+    const nextVisibility = memory.visibility === 'shared' ? 'private' : 'shared';
+    if (!window.confirm(nextVisibility === 'shared'
+      ? 'Share this memory with all accepted family members?'
+      : 'Make this memory private? Accepted family members will no longer see it.')) return;
+    setSaving(true); setError(''); setNotice('');
+    const { error: updateError } = await supabase.from('memory_items')
+      .update({ visibility: nextVisibility })
+      .eq('id', memory.id)
+      .eq('timeline_id', timeline.id);
+    if (updateError) {
+      setError('Could not update memory sharing. ' + updateError.message);
+      setSaving(false); return;
+    }
+    setNotice(nextVisibility === 'shared' ? 'Memory shared with accepted family members.' : 'Memory is now private.');
+    setSaving(false);
+    await load();
+  }
+
   async function deleteMemory(memory: Memory) {
     if (timeline?.owner_id !== currentUser && memory.created_by !== currentUser) return;
     if (!window.confirm('Delete this memory? This cannot be undone.')) return;
@@ -265,7 +285,7 @@ export default function MemoryTimelinePage() {
           <div className="p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded-full bg-[#f0eee7] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.12em] text-[#69705f]">{item.kind === 'milestone' ? item.milestone_type || t('milestone') : item.kind}</span><span className="rounded-full bg-[#edf1e9] px-3 py-1.5 text-[10px] font-semibold text-[#52634b]">{item.visibility === 'private' ? 'Private' : 'Shared with family'}</span><time className="text-xs text-[#92948a]">{new Date(item.occurred_on + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</time></div>
             {item.kind === 'milestone' && item.milestone_type && <h4 className="mt-4 font-serif text-2xl text-[#343b32]">{item.milestone_type}</h4>}
             {item.caption && <p className="mt-4 whitespace-pre-wrap break-words font-serif text-base leading-7 text-[#555d50]">{item.caption}</p>}
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#eee8df] pt-4"><span className="text-[11px] text-[#9a9b91]">A moment worth keeping</span>{(timeline?.owner_id === currentUser || item.created_by === currentUser) && <button type="button" onClick={() => void deleteMemory(item)} className="text-xs font-semibold text-[#a45f55] hover:text-[#813e36]">{t('deleteMemory')}</button>}</div>
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#eee8df] pt-4"><span className="text-[11px] text-[#9a9b91]">A moment worth keeping</span><div className="flex flex-wrap items-center gap-4">{timeline?.owner_id === currentUser && <button type="button" disabled={saving} onClick={() => void changeMemoryVisibility(item)} className="text-xs font-semibold text-[#52634b] underline disabled:opacity-50">{item.visibility === 'shared' ? 'Make private' : 'Share with family'}</button>}{(timeline?.owner_id === currentUser || item.created_by === currentUser) && <button type="button" onClick={() => void deleteMemory(item)} className="text-xs font-semibold text-[#a45f55] hover:text-[#813e36]">{t('deleteMemory')}</button>}</div></div>
             {timeline?.owner_id === currentUser && <details className="mt-4 rounded-xl border border-[#e5e8df] bg-[#f7f8f3] p-3"><summary className="cursor-pointer list-none text-xs font-bold text-[#626c5a]">Share this one memory <span className="float-right">＋</span></summary><p className="mt-2 text-xs leading-5 text-[#7d8476]">{t('shareNote')}</p>{shareLinks[item.id] ? <>{shareLinks[item.id].url ? <><input aria-label="Private guest link" readOnly value={shareLinks[item.id].url} onFocus={e => e.currentTarget.select()} className="mt-3 w-full rounded-lg border border-[#dfe5d9] bg-white px-3 py-2.5 text-xs"/><button type="button" onClick={() => void copyMemoryShare(item.id)} className="mt-2 mr-4 text-xs font-bold text-[#52634b] underline">{t('copyGuestLink')}</button></> : <p className="mt-2 text-xs text-[#69705f]">An active guest link exists. Its URL was shown only when it was created.</p>}<button type="button" onClick={() => void revokeMemoryShare(item.id)} className="mt-2 text-xs font-bold text-[#a45f55] underline">{t('revokeAccess')}</button></> : <button type="button" disabled={sharingMemory === item.id} onClick={() => void createMemoryShare(item)} className="mt-3 rounded-full bg-[#424c3e] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{sharingMemory === item.id ? t('creatingGuestLink') : t('createGuestLink')}</button>}</details>}
           </div>
         </article>)}</div></div>)}</div>}
