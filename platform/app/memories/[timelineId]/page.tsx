@@ -10,6 +10,8 @@ type Timeline = { id: string; title: string; owner_id: string };
 type Memory = { id: string; kind: string; caption: string; occurred_on: string; milestone_type: string | null; created_at: string; created_by: string; visibility: 'shared' | 'private' };
 type Media = { id: string; memory_id: string; storage_path: string; mime_type: string };
 type MemoryShare = { id: string; url?: string };
+type FamilyMember = { id: string; user_id: string; created_at: string; accepted_at: string | null };
+type FamilyInvitation = { id: string; invited_email: string; expires_at: string; created_at: string };
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime'];
@@ -39,6 +41,13 @@ export default function MemoryTimelinePage() {
   const [sharingMemory, setSharingMemory] = useState('');
   const [shareLinks, setShareLinks] = useState<Record<string, MemoryShare>>({});
   const [showComposer, setShowComposer] = useState(false);
+  const [members, setMembers] = useState<FamilyMember[]>([]);
+  const [pendingInvitations, setPendingInvitations] = useState<FamilyInvitation[]>([]);
+  const [editingMemoryId, setEditingMemoryId] = useState('');
+  const [editCaption, setEditCaption] = useState('');
+  const [editOccurredOn, setEditOccurredOn] = useState('');
+  const [editMilestone, setEditMilestone] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true); setError(''); setNotice(''); setAccessDenied(false);
@@ -56,6 +65,14 @@ export default function MemoryTimelinePage() {
       setLoading(false); return;
     }
     setTimeline(timelineData); setAccessDenied(false);
+    if (timelineData.owner_id === user.id) {
+      const [{ data: memberRows }, { data: invitationRows }] = await Promise.all([
+        supabase.from('memory_members').select('id,user_id,created_at,accepted_at').eq('timeline_id', timelineId).neq('user_id', user.id).order('created_at', { ascending: true }),
+        supabase.from('memory_invitations').select('id,invited_email,expires_at,created_at').eq('timeline_id', timelineId).is('accepted_at', null).is('revoked_at', null).gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false })
+      ]);
+      setMembers((memberRows ?? []) as FamilyMember[]);
+      setPendingInvitations((invitationRows ?? []) as FamilyInvitation[]);
+    } else { setMembers([]); setPendingInvitations([]); }
     const { data: memoryData, error: memoryError } = await supabase.from('memory_items').select('id,kind,caption,occurred_on,milestone_type,created_at,created_by,visibility').eq('timeline_id', timelineId).is('deleted_at', null).order('occurred_on', { ascending: false });
     if (memoryError) { setError(memoryError.message); setLoading(false); return; }
     const rows = memoryData ?? [];
@@ -209,6 +226,33 @@ export default function MemoryTimelinePage() {
     await load();
   }
 
+
+  function beginEditMemory(memory: Memory) {
+    setEditingMemoryId(memory.id); setEditCaption(memory.caption); setEditOccurredOn(memory.occurred_on); setEditMilestone(memory.milestone_type ?? ''); setError(''); setNotice('');
+  }
+
+  async function saveMemoryEdits(memory: Memory) {
+    if (!timeline || editSaving || (timeline.owner_id !== currentUser && memory.created_by !== currentUser)) return;
+    setEditSaving(true); setError(''); setNotice('');
+    const { error: updateError } = await supabase.from('memory_items').update({ caption: editCaption.trim(), occurred_on: editOccurredOn, milestone_type: memory.kind === 'milestone' ? (editMilestone.trim() || null) : memory.milestone_type }).eq('id', memory.id).eq('timeline_id', timeline.id);
+    if (updateError) { setError('Could not update this memory. ' + updateError.message); setEditSaving(false); return; }
+    setEditingMemoryId(''); setEditSaving(false); setNotice('Memory updated.'); await load();
+  }
+
+  async function removeFamilyMember(member: FamilyMember) {
+    if (timeline?.owner_id !== currentUser || !window.confirm('Remove this family member? They will immediately lose access to this timeline and its media.')) return;
+    const { error: removeError } = await supabase.from('memory_members').delete().eq('id', member.id).eq('timeline_id', timeline.id);
+    if (removeError) { setError('Could not remove this member. ' + removeError.message); return; }
+    setNotice('Family member removed.'); await load();
+  }
+
+  async function revokeInvitation(invitation: FamilyInvitation) {
+    if (timeline?.owner_id !== currentUser || !window.confirm('Revoke this pending invitation? Its link will stop working.')) return;
+    const { error: revokeError } = await supabase.from('memory_invitations').update({ revoked_at: new Date().toISOString() }).eq('id', invitation.id).eq('timeline_id', timeline.id);
+    if (revokeError) { setError('Could not revoke this invitation. ' + revokeError.message); return; }
+    setNotice('Invitation revoked.'); await load();
+  }
+
   async function deleteMemory(memory: Memory) {
     if (timeline?.owner_id !== currentUser && memory.created_by !== currentUser) return;
     if (!window.confirm('Delete this memory? This cannot be undone.')) return;
@@ -274,6 +318,14 @@ export default function MemoryTimelinePage() {
           {inviteLink && <div className="mt-4 rounded-2xl bg-[#f2f4ed] p-4"><label htmlFor="memory-invite-link" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('inviteLinkLabel')}</label><input id="memory-invite-link" readOnly value={inviteLink} onFocus={e => e.currentTarget.select()} className="mt-2 w-full rounded-lg border border-[#dfe5d9] bg-white px-3 py-3 text-xs"/><button type="button" onClick={() => void copyInvitationLink()} className="mt-3 rounded-full bg-[#424c3e] px-4 py-2.5 text-xs font-semibold text-white">{t('copyInvite')}</button></div>}
         </div>
       </details>}
+      {timeline?.owner_id === currentUser && <details className="group mt-4 overflow-hidden rounded-[1.7rem] border border-[#e8e1d7] bg-[#fffdf9]">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-5 sm:p-6"><span><span className="block font-serif text-xl text-[#343b32]">Manage family access</span><span className="mt-1 block text-xs text-[#8a8d82]">Accepted members and outstanding invitations</span></span><span className="text-xl text-[#8a8d82]">⌄</span></summary>
+        <div className="border-t border-[#eee8df] p-5 sm:p-6"><h3 className="text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">Accepted members ({members.length})</h3>
+          {members.length === 0 ? <p className="mt-3 text-sm text-[#8a8d82]">No additional family members yet.</p> : <ul className="mt-3 divide-y divide-[#eee8df]">{members.map(member => <li key={member.id} className="flex items-center justify-between gap-3 py-3"><span className="min-w-0"><span className="block truncate text-sm font-semibold text-[#343b32]">Family member</span><span className="text-xs text-[#8a8d82]">Joined {new Date(member.accepted_at ?? member.created_at).toLocaleDateString()}</span></span><button type="button" onClick={() => void removeFamilyMember(member)} className="shrink-0 text-xs font-semibold text-[#a45f55] underline">Remove access</button></li>)}</ul>}
+          <h3 className="mt-6 text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">Pending invitations ({pendingInvitations.length})</h3>
+          {pendingInvitations.length === 0 ? <p className="mt-3 text-sm text-[#8a8d82]">No pending invitations.</p> : <ul className="mt-3 divide-y divide-[#eee8df]">{pendingInvitations.map(invitation => <li key={invitation.id} className="flex items-center justify-between gap-3 py-3"><span className="min-w-0"><span className="block truncate text-sm font-semibold text-[#343b32]">{invitation.invited_email}</span><span className="text-xs text-[#8a8d82]">Expires {new Date(invitation.expires_at).toLocaleDateString()}</span></span><button type="button" onClick={() => void revokeInvitation(invitation)} className="shrink-0 text-xs font-semibold text-[#a45f55] underline">Revoke invite</button></li>)}</ul>}
+        </div>
+      </details>
 
       <section id="journal" className="mt-10 scroll-mt-6 sm:mt-14">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[.2em] text-[#a17d6e]">The story so far</p><h2 className="mt-2 font-serif text-3xl text-[#343b32] sm:text-4xl">{t('timeline')}</h2></div><span className="rounded-full border border-[#e5ded3] bg-white/70 px-4 py-2 text-xs font-semibold text-[#777b70]">{loading ? 'Loading…' : items.length + (items.length === 1 ? ' moment' : ' moments')}</span></div>
@@ -285,7 +337,9 @@ export default function MemoryTimelinePage() {
           <div className="p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded-full bg-[#f0eee7] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.12em] text-[#69705f]">{item.kind === 'milestone' ? item.milestone_type || t('milestone') : item.kind}</span><span className="rounded-full bg-[#edf1e9] px-3 py-1.5 text-[10px] font-semibold text-[#52634b]">{item.visibility === 'private' ? 'Private' : 'Shared with family'}</span><time className="text-xs text-[#92948a]">{new Date(item.occurred_on + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</time></div>
             {item.kind === 'milestone' && item.milestone_type && <h4 className="mt-4 font-serif text-2xl text-[#343b32]">{item.milestone_type}</h4>}
             {item.caption && <p className="mt-4 whitespace-pre-wrap break-words font-serif text-base leading-7 text-[#555d50]">{item.caption}</p>}
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#eee8df] pt-4"><span className="text-[11px] text-[#9a9b91]">A moment worth keeping</span><div className="flex flex-wrap items-center gap-4">{timeline?.owner_id === currentUser && <button type="button" disabled={saving} onClick={() => void changeMemoryVisibility(item)} className="text-xs font-semibold text-[#52634b] underline disabled:opacity-50">{item.visibility === 'shared' ? 'Make private' : 'Share with family'}</button>}{(timeline?.owner_id === currentUser || item.created_by === currentUser) && <button type="button" onClick={() => void deleteMemory(item)} className="text-xs font-semibold text-[#a45f55] hover:text-[#813e36]">{t('deleteMemory')}</button>}</div></div>
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#eee8df] pt-4"><span className="text-[11px] text-[#9a9b91]">A moment worth keeping</span><div className="flex flex-wrap items-center gap-4">{(timeline?.owner_id === currentUser || item.created_by === currentUser) && <button type="button" onClick={() => beginEditMemory(item)} className="text-xs font-semibold text-[#52634b] underline">Edit</button>}{timeline?.owner_id === currentUser && <button type="button" disabled={saving} onClick={() => void changeMemoryVisibility(item)} className="text-xs font-semibold text-[#52634b] underline disabled:opacity-50">{item.visibility === 'shared' ? 'Make private' : 'Share with family'}</button>}{(timeline?.owner_id === currentUser || item.created_by === currentUser) && <button type="button" onClick={() => void deleteMemory(item)} className="text-xs font-semibold text-[#a45f55] hover:text-[#813e36]">{t('deleteMemory')}</button>}</div></div>
+
+            {editingMemoryId === item.id && <div className="mt-4 rounded-xl border border-[#e5e8df] bg-[#f7f8f3] p-4"><label className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]" htmlFor={'edit-caption-' + item.id}>Caption or story</label><textarea id={'edit-caption-' + item.id} value={editCaption} onChange={e => setEditCaption(e.target.value)} maxLength={5000} rows={3} className="mt-2 w-full rounded-lg border border-[#e4ddd2] bg-white p-3 text-sm"/><label className="mt-3 block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]" htmlFor={'edit-date-' + item.id}>Date</label><input id={'edit-date-' + item.id} type="date" value={editOccurredOn} onChange={e => setEditOccurredOn(e.target.value)} className="mt-2 min-h-11 w-full rounded-lg border border-[#e4ddd2] bg-white px-3 text-sm"/>{item.kind === 'milestone' && <><label className="mt-3 block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]" htmlFor={'edit-milestone-' + item.id}>Milestone</label><input id={'edit-milestone-' + item.id} value={editMilestone} onChange={e => setEditMilestone(e.target.value)} maxLength={80} className="mt-2 min-h-11 w-full rounded-lg border border-[#e4ddd2] bg-white px-3 text-sm"/></>}<div className="mt-3 flex justify-end gap-3"><button type="button" onClick={() => setEditingMemoryId('')} className="text-xs font-semibold text-[#777b70]">Cancel</button><button type="button" disabled={editSaving || !editOccurredOn} onClick={() => void saveMemoryEdits(item)} className="rounded-full bg-[#424c3e] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{editSaving ? 'Saving…' : 'Save changes'}</button></div></div>}
             {timeline?.owner_id === currentUser && <details className="mt-4 rounded-xl border border-[#e5e8df] bg-[#f7f8f3] p-3"><summary className="cursor-pointer list-none text-xs font-bold text-[#626c5a]">Share this one memory <span className="float-right">＋</span></summary><p className="mt-2 text-xs leading-5 text-[#7d8476]">{t('shareNote')}</p>{shareLinks[item.id] ? <>{shareLinks[item.id].url ? <><input aria-label="Private guest link" readOnly value={shareLinks[item.id].url} onFocus={e => e.currentTarget.select()} className="mt-3 w-full rounded-lg border border-[#dfe5d9] bg-white px-3 py-2.5 text-xs"/><button type="button" onClick={() => void copyMemoryShare(item.id)} className="mt-2 mr-4 text-xs font-bold text-[#52634b] underline">{t('copyGuestLink')}</button></> : <p className="mt-2 text-xs text-[#69705f]">An active guest link exists. Its URL was shown only when it was created.</p>}<button type="button" onClick={() => void revokeMemoryShare(item.id)} className="mt-2 text-xs font-bold text-[#a45f55] underline">{t('revokeAccess')}</button></> : <button type="button" disabled={sharingMemory === item.id} onClick={() => void createMemoryShare(item)} className="mt-3 rounded-full bg-[#424c3e] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{sharingMemory === item.id ? t('creatingGuestLink') : t('createGuestLink')}</button>}</details>}
           </div>
         </article>)}</div></div>)}</div>}
