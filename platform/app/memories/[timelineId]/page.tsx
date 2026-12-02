@@ -325,7 +325,7 @@ export default function MemoryTimelinePage() {
           <h3 className="mt-6 text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">Pending invitations ({pendingInvitations.length})</h3>
           {pendingInvitations.length === 0 ? <p className="mt-3 text-sm text-[#8a8d82]">No pending invitations.</p> : <ul className="mt-3 divide-y divide-[#eee8df]">{pendingInvitations.map(invitation => <li key={invitation.id} className="flex items-center justify-between gap-3 py-3"><span className="min-w-0"><span className="block truncate text-sm font-semibold text-[#343b32]">{invitation.invited_email}</span><span className="text-xs text-[#8a8d82]">Expires {new Date(invitation.expires_at).toLocaleDateString()}</span></span><button type="button" onClick={() => void revokeInvitation(invitation)} className="shrink-0 text-xs font-semibold text-[#a45f55] underline">Revoke invite</button></li>)}</ul>}
         </div>
-      </details>
+      </details>}
 
       <section id="journal" className="mt-10 scroll-mt-6 sm:mt-14">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[.2em] text-[#a17d6e]">The story so far</p><h2 className="mt-2 font-serif text-3xl text-[#343b32] sm:text-4xl">{t('timeline')}</h2></div><span className="rounded-full border border-[#e5ded3] bg-white/70 px-4 py-2 text-xs font-semibold text-[#777b70]">{loading ? 'Loading…' : items.length + (items.length === 1 ? ' moment' : ' moments')}</span></div>
