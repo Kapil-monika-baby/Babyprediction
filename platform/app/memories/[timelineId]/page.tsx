@@ -70,7 +70,9 @@ export default function MemoryTimelinePage() {
         supabase.from('memory_members').select('id,user_id,created_at,accepted_at').eq('timeline_id', timelineId).neq('user_id', user.id).order('created_at', { ascending: true }),
         supabase.from('memory_invitations').select('id,invited_email,expires_at,created_at').eq('timeline_id', timelineId).is('accepted_at', null).is('revoked_at', null).gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false })
       ]);
-      const acceptedInvitations = await supabase.from('memory_invitations').select('invited_email,accepted_at').eq('timeline_id', timelineId).not('accepted_at', 'is', null);\n      const emailByJoinDate = new Map((acceptedInvitations.data ?? []).map(row => [row.accepted_at, row.invited_email]));\n      setMembers(((memberRows ?? []) as FamilyMember[]).map(member => ({ ...member, label: emailByJoinDate.get(member.accepted_at ?? '') || 'Family member (email unavailable)' })));
+      const acceptedInvitations = await supabase.from('memory_invitations').select('invited_email,accepted_at').eq('timeline_id', timelineId).not('accepted_at', 'is', null);
+      const emailByJoinDate = new Map((acceptedInvitations.data ?? []).map(row => [row.accepted_at, row.invited_email]));
+      setMembers(((memberRows ?? []) as FamilyMember[]).map(member => ({ ...member, label: emailByJoinDate.get(member.accepted_at ?? '') || 'Family member (email unavailable)' })));
       setPendingInvitations((invitationRows ?? []) as FamilyInvitation[]);
     } else { setMembers([]); setPendingInvitations([]); }
     const { data: memoryData, error: memoryError } = await supabase.from('memory_items').select('id,kind,caption,occurred_on,milestone_type,created_at,created_by,visibility').eq('timeline_id', timelineId).is('deleted_at', null).order('occurred_on', { ascending: false });
