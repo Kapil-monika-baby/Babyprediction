@@ -10,7 +10,7 @@ type Timeline = { id: string; title: string; owner_id: string };
 type Memory = { id: string; kind: string; caption: string; occurred_on: string; milestone_type: string | null; created_at: string; created_by: string; visibility: 'shared' | 'private' };
 type Media = { id: string; memory_id: string; storage_path: string; mime_type: string };
 type MemoryShare = { id: string; url?: string };
-type FamilyMember = { id: string; user_id: string; created_at: string; accepted_at: string | null };
+type FamilyMember = { id: string; user_id: string; created_at: string; accepted_at: string | null; label?: string };
 type FamilyInvitation = { id: string; invited_email: string; expires_at: string; created_at: string };
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -22,7 +22,7 @@ export default function MemoryTimelinePage() {
   const { language, setLanguage, t } = useMemoryLanguage();
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [items, setItems] = useState<Memory[]>([]);
-  const [media, setMedia] = useState<Record<string, string>>({});
+  const [media, setMedia] = useState<Record<string, string[]>>({});
   const [caption, setCaption] = useState('');
   const [kind, setKind] = useState('story');
   const [occurredOn, setOccurredOn] = useState(new Date().toISOString().slice(0, 10));
@@ -70,7 +70,7 @@ export default function MemoryTimelinePage() {
         supabase.from('memory_members').select('id,user_id,created_at,accepted_at').eq('timeline_id', timelineId).neq('user_id', user.id).order('created_at', { ascending: true }),
         supabase.from('memory_invitations').select('id,invited_email,expires_at,created_at').eq('timeline_id', timelineId).is('accepted_at', null).is('revoked_at', null).gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false })
       ]);
-      setMembers((memberRows ?? []) as FamilyMember[]);
+      const acceptedInvitations = await supabase.from('memory_invitations').select('invited_email,accepted_at').eq('timeline_id', timelineId).not('accepted_at', 'is', null);\n      const emailByJoinDate = new Map((acceptedInvitations.data ?? []).map(row => [row.accepted_at, row.invited_email]));\n      setMembers(((memberRows ?? []) as FamilyMember[]).map(member => ({ ...member, label: emailByJoinDate.get(member.accepted_at ?? '') || 'Family member (email unavailable)' })));
       setPendingInvitations((invitationRows ?? []) as FamilyInvitation[]);
     } else { setMembers([]); setPendingInvitations([]); }
     const { data: memoryData, error: memoryError } = await supabase.from('memory_items').select('id,kind,caption,occurred_on,milestone_type,created_at,created_by,visibility').eq('timeline_id', timelineId).is('deleted_at', null).order('occurred_on', { ascending: false });
@@ -83,12 +83,12 @@ export default function MemoryTimelinePage() {
       for (const share of activeShares ?? []) existing[share.memory_id] = { id: share.id };
       setShareLinks(existing);
     }
-    const nextMedia: Record<string, string> = {};
+    const nextMedia: Record<string, string[]> = {};
     if (rows.length) {
       const { data: mediaRows } = await supabase.from('memory_media').select('id,memory_id,storage_path,mime_type').in('memory_id', rows.map(x => x.id));
       for (const m of (mediaRows ?? []) as Media[]) {
         const { data } = await supabase.storage.from('memory-media').createSignedUrl(m.storage_path, 300);
-        if (data?.signedUrl) nextMedia[m.memory_id] = data.signedUrl;
+        if (data?.signedUrl) (nextMedia[m.memory_id] ||= []).push(data.signedUrl);
       }
     }
     setMedia(nextMedia); setLoading(false);
@@ -359,7 +359,7 @@ export default function MemoryTimelinePage() {
       {timeline?.owner_id === currentUser && <details className="group mt-4 overflow-hidden rounded-[1.7rem] border border-[#e8e1d7] bg-[#fffdf9]">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-5 sm:p-6"><span><span className="block font-serif text-xl text-[#343b32]">Manage family access</span><span className="mt-1 block text-xs text-[#8a8d82]">Accepted members and outstanding invitations</span></span><span className="text-xl text-[#8a8d82]">⌄</span></summary>
         <div className="border-t border-[#eee8df] p-5 sm:p-6"><h3 className="text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">Accepted members ({members.length})</h3>
-          {members.length === 0 ? <p className="mt-3 text-sm text-[#8a8d82]">No additional family members yet.</p> : <ul className="mt-3 divide-y divide-[#eee8df]">{members.map(member => <li key={member.id} className="flex items-center justify-between gap-3 py-3"><span className="min-w-0"><span className="block truncate text-sm font-semibold text-[#343b32]">Family member</span><span className="text-xs text-[#8a8d82]">Joined {new Date(member.accepted_at ?? member.created_at).toLocaleDateString()}</span></span><button type="button" onClick={() => void removeFamilyMember(member)} className="shrink-0 text-xs font-semibold text-[#a45f55] underline">Remove access</button></li>)}</ul>}
+          {members.length === 0 ? <p className="mt-3 text-sm text-[#8a8d82]">No additional family members yet.</p> : <ul className="mt-3 divide-y divide-[#eee8df]">{members.map(member => <li key={member.id} className="flex items-center justify-between gap-3 py-3"><span className="min-w-0"><span className="block truncate text-sm font-semibold text-[#343b32]">{member.label}</span><span className="text-xs text-[#8a8d82]">Joined {new Date(member.accepted_at ?? member.created_at).toLocaleDateString()}</span></span><button type="button" onClick={() => void removeFamilyMember(member)} className="shrink-0 text-xs font-semibold text-[#a45f55] underline">Remove access</button></li>)}</ul>}
           <h3 className="mt-6 text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">Pending invitations ({pendingInvitations.length})</h3>
           {pendingInvitations.length === 0 ? <p className="mt-3 text-sm text-[#8a8d82]">No pending invitations.</p> : <ul className="mt-3 divide-y divide-[#eee8df]">{pendingInvitations.map(invitation => <li key={invitation.id} className="flex items-center justify-between gap-3 py-3"><span className="min-w-0"><span className="block truncate text-sm font-semibold text-[#343b32]">{invitation.invited_email}</span><span className="text-xs text-[#8a8d82]">Expires {new Date(invitation.expires_at).toLocaleDateString()}</span></span><button type="button" onClick={() => void revokeInvitation(invitation)} className="shrink-0 text-xs font-semibold text-[#a45f55] underline">Revoke invite</button></li>)}</ul>}
         </div>
@@ -371,7 +371,7 @@ export default function MemoryTimelinePage() {
         {loading ? <div className="space-y-5"><div className="h-64 animate-pulse rounded-[1.8rem] bg-white/70"/><div className="h-64 animate-pulse rounded-[1.8rem] bg-white/70"/></div>
         : items.length === 0 ? <div className="overflow-hidden rounded-[2rem] border border-[#e8e1d7] bg-[#fffdf9]"><div className="grid md:grid-cols-[1fr_.85fr]"><div className="px-7 py-9 sm:px-10 sm:py-12"><p className="text-[10px] font-bold uppercase tracking-[.2em] text-[#a17d6e]">Every family has a first page</p><h3 className="mt-4 font-serif text-3xl leading-tight text-[#343b32] sm:text-4xl">{t('firstMemory')}</h3><p className="mt-4 max-w-md text-sm leading-7 text-[#777b70]">{t('firstMemoryDescription')}</p><button type="button" onClick={() => setShowComposer(true)} className="mt-7 rounded-full bg-[#424c3e] px-6 py-3 text-sm font-semibold text-white">{t('addMemory')} ↗</button></div><div className="relative min-h-56 bg-[linear-gradient(145deg,#e8d8cc,#f2e8dc_52%,#d6dfd0)]"><div className="absolute left-[20%] top-[13%] h-44 w-36 rotate-[-8deg] rounded-lg border-[8px] border-white/90 bg-[linear-gradient(145deg,#c7b19f,#f3e7d8_50%,#aab69f)] shadow-xl"/><div className="absolute left-[47%] top-[24%] h-44 w-36 rotate-[8deg] rounded-lg border-[8px] border-white/90 bg-[linear-gradient(145deg,#e7c7b6,#d4d9c8_60%,#a18b7c)] shadow-xl"/></div></div></div>
         : <div className="space-y-10">{Object.entries(groupedItems).map(([month, monthItems]) => <div key={month}><div className="mb-4 flex items-center gap-4"><h3 className="font-serif text-2xl text-[#69705f]">{month}</h3><div className="h-px flex-1 bg-[#e4ddd2]"/><span className="text-[10px] font-bold uppercase tracking-[.12em] text-[#9a9b91]">{monthItems.length} {monthItems.length === 1 ? 'moment' : 'moments'}</span></div><div className="grid gap-5 md:grid-cols-2">{monthItems.map(item => <article key={item.id} className="group overflow-hidden rounded-[1.7rem] border border-[#e8e1d7] bg-[#fffdf9] shadow-[0_12px_35px_rgba(60,60,45,.045)] transition hover:shadow-[0_18px_42px_rgba(60,60,45,.09)]">
-          {media[item.id] ? (item.kind === 'video' ? <div className="relative bg-[#e9e4dc]"><video controls preload="metadata" src={media[item.id]} className="max-h-[34rem] w-full object-contain"/><span className="absolute left-4 top-4 rounded-full bg-white/85 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.12em] text-[#62685c]">Video memory</span></div> : <div className="overflow-hidden bg-[#eee9e1]"><img src={media[item.id]} alt="Family memory" className="max-h-[34rem] w-full object-contain transition duration-300"/></div>) : <div className={`flex min-h-36 items-center justify-center ${item.kind === 'milestone' ? 'bg-[#e9eee4]' : 'bg-[#f1e8df]'}`}><span className="font-serif text-5xl text-[#9a8879]">{item.kind === 'milestone' ? '✧' : '“ ”'}</span></div>}
+          {media[item.id]?.length ? (item.kind === 'video' ? <div className="relative bg-[#e9e4dc]"><video controls preload="metadata" src={media[item.id][0]} className="max-h-[34rem] w-full object-contain"/><span className="absolute left-4 top-4 rounded-full bg-white/85 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.12em] text-[#62685c]">Video memory</span></div> : <div className="relative overflow-hidden bg-[#eee9e1]"><div className="flex snap-x snap-mandatory overflow-x-auto" aria-label={'Photo gallery, ' + media[item.id].length + ' photos'}>{media[item.id].map((url, index) => <img key={url} src={url} alt={'Family memory photo ' + (index + 1) + ' of ' + media[item.id].length} className="max-h-[34rem] min-w-full snap-center object-contain" loading={index === 0 ? 'eager' : 'lazy'}/>)}</div><p className="px-4 py-2 text-center text-xs text-[#62685c]">Swipe to view {media[item.id].length} photos</p></div>) : <div className={`flex min-h-36 items-center justify-center ${item.kind === 'milestone' ? 'bg-[#e9eee4]' : 'bg-[#f1e8df]'}`}><span className="font-serif text-5xl text-[#9a8879]">{item.kind === 'milestone' ? '✧' : '“ ”'}</span></div>}
           <div className="p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded-full bg-[#f0eee7] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.12em] text-[#69705f]">{item.kind === 'milestone' ? item.milestone_type || t('milestone') : item.kind}</span><span className="rounded-full bg-[#edf1e9] px-3 py-1.5 text-[10px] font-semibold text-[#52634b]">{item.visibility === 'private' ? 'Private' : 'Shared with family'}</span><time className="text-xs text-[#92948a]">{new Date(item.occurred_on + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</time></div>
             {item.kind === 'milestone' && item.milestone_type && <h4 className="mt-4 font-serif text-2xl text-[#343b32]">{item.milestone_type}</h4>}
             {item.caption && <p className="mt-4 whitespace-pre-wrap break-words font-serif text-base leading-7 text-[#555d50]">{item.caption}</p>}
