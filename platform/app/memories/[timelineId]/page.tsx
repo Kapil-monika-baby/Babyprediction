@@ -313,6 +313,12 @@ export default function MemoryTimelinePage() {
     (groups[label] ||= []).push(item);
     return groups;
   }, {});
+  const milestoneItems = items.filter(item => item.kind === 'milestone').sort((a, b) => a.occurred_on.localeCompare(b.occurred_on));
+  const milestoneYears = milestoneItems.reduce<Record<string, Memory[]>>((groups, item) => {
+    const year = new Date(item.occurred_on + 'T12:00:00').getFullYear().toString();
+    (groups[year] ||= []).push(item);
+    return groups;
+  }, {});
   const photoCount = items.filter(item => item.kind === 'photo' || item.kind === 'video').length;
   const milestoneCount = items.filter(item => item.kind === 'milestone').length;
 
@@ -366,6 +372,11 @@ export default function MemoryTimelinePage() {
           {pendingInvitations.length === 0 ? <p className="mt-3 text-sm text-[#8a8d82]">No pending invitations.</p> : <ul className="mt-3 divide-y divide-[#eee8df]">{pendingInvitations.map(invitation => <li key={invitation.id} className="flex items-center justify-between gap-3 py-3"><span className="min-w-0"><span className="block truncate text-sm font-semibold text-[#343b32]">{invitation.invited_email}</span><span className="text-xs text-[#8a8d82]">Expires {new Date(invitation.expires_at).toLocaleDateString()}</span></span><button type="button" onClick={() => void revokeInvitation(invitation)} className="shrink-0 text-xs font-semibold text-[#a45f55] underline">Revoke invite</button></li>)}</ul>}
         </div>
       </details>}
+
+      <section id="milestone-journey" className="mt-10 scroll-mt-6 sm:mt-14">
+        <div className="mb-6"><p className="text-[10px] font-bold uppercase tracking-[.2em] text-[#a17d6e]">Growing up, one little step at a time</p><h2 className="mt-2 font-serif text-3xl text-[#343b32] sm:text-4xl">Baby milestone journey</h2><p className="mt-3 max-w-2xl text-sm leading-6 text-[#777b70]">A chronological view of milestone memories you have saved. Add a milestone from the memory composer to keep it on this journey.</p></div>
+        {loading ? <div className="h-24 animate-pulse rounded-2xl bg-white/70"/> : milestoneItems.length === 0 ? <div className="rounded-2xl border border-[#e8e1d7] bg-[#fffdf9] p-6"><p className="text-sm text-[#777b70]">No milestones yet. Save a memory as a milestone to begin your baby's journey.</p><button type="button" onClick={() => { setKind('milestone'); setShowComposer(true); }} className="mt-4 rounded-full bg-[#424c3e] px-5 py-3 text-sm font-semibold text-white">Add first milestone</button></div> : <div className="space-y-8">{Object.entries(milestoneYears).map(([year, yearItems]) => <div key={year}><h3 className="mb-4 font-serif text-2xl text-[#69705f]">{year}</h3><ol className="relative ml-3 border-l-2 border-[#dbe3d4] pl-6">{yearItems.map(item => <li key={item.id} className="relative mb-6 last:mb-0"><span className="absolute -left-[2.02rem] top-1 h-3 w-3 rounded-full border-2 border-[#fffdf9] bg-[#84977b] ring-2 ring-[#dbe3d4]"/><article className="rounded-2xl border border-[#e8e1d7] bg-[#fffdf9] p-5"><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-serif text-xl text-[#343b32]">{item.milestone_type || 'Baby milestone'}</h4><time className="text-xs text-[#92948a]">{new Date(item.occurred_on + 'T12:00:00').toLocaleDateString(undefined, {day:'numeric',month:'short',year:'numeric'})}</time></div>{item.caption && <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[#555d50]">{item.caption}</p>}<button type="button" onClick={() => { const target = document.getElementById('journal'); target?.scrollIntoView({behavior:'smooth'}); }} className="mt-3 text-xs font-semibold text-[#52634b] underline">View in family journal</button></article></li>)}</ol></div>)}</div>}
+      </section>
 
       <section id="journal" className="mt-10 scroll-mt-6 sm:mt-14">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[.2em] text-[#a17d6e]">The story so far</p><h2 className="mt-2 font-serif text-3xl text-[#343b32] sm:text-4xl">{t('timeline')}</h2></div><span className="rounded-full border border-[#e5ded3] bg-white/70 px-4 py-2 text-xs font-semibold text-[#777b70]">{loading ? 'Loading…' : items.length + (items.length === 1 ? ' moment' : ' moments')}</span></div>
