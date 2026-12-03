@@ -28,7 +28,7 @@ export default function MemoryTimelinePage() {
   const [occurredOn, setOccurredOn] = useState(new Date().toISOString().slice(0, 10));
   const [milestone, setMilestone] = useState('');
   const [visibility, setVisibility] = useState<'shared' | 'private'>('shared');
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -97,19 +97,45 @@ export default function MemoryTimelinePage() {
   useEffect(() => { void load(); }, [load]);
 
   function onFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const selected = event.target.files?.[0] ?? null;
-    setFile(selected); setError('');
-    if (selected && (!ACCEPTED.includes(selected.type) || selected.size > MAX_FILE_BYTES)) {
-      setError('Choose a JPG, PNG, WebP, MP4 or MOV file no larger than 50 MB.');
-      setFile(null); event.target.value = '';
+    const selected = Array.from(event.target.files ?? []);
+    setError('');
+    const isPhoto = kind === 'photo';
+    const maxCount = isPhoto ? 10 : 1;
+    const maxTotalBytes = 200 * 1024 * 1024;
+    if (selected.length > maxCount) {
+      setFiles([]); event.target.value = '';
+      setError(isPhoto ? 'Choose up to 10 photos for one memory.' : 'Choose one video for a memory.');
+      return;
     }
+    if (selected.some(file => !ACCEPTED.includes(file.type) || file.size <= 0 || file.size > MAX_FILE_BYTES)) {
+      setFiles([]); event.target.value = '';
+      setError('Each file must be a JPG, PNG, WebP, MP4 or MOV file no larger than 50 MB.');
+      return;
+    }
+    if (selected.reduce((total, file) => total + file.size, 0) > maxTotalBytes) {
+      setFiles([]); event.target.value = '';
+      setError('The combined upload size for one memory cannot exceed 200 MB.');
+      return;
+    }
+    if (isPhoto && selected.some(file => !file.type.startsWith('image/'))) {
+      setFiles([]); event.target.value = '';
+      setError('Choose image files only for a photo memory.');
+      return;
+    }
+    if (kind === 'video' && selected.some(file => !file.type.startsWith('video/'))) {
+      setFiles([]); event.target.value = '';
+      setError('Choose a video file for a video memory.');
+      return;
+    }
+    setFiles(selected);
   }
 
   async function addMemory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!timeline || saving) return;
-    if ((kind === 'photo' || kind === 'video') && !file) { setError('Choose a photo or video for this memory.'); return; }
-    if (file && ((kind === 'photo' && !file.type.startsWith('image/')) || (kind === 'video' && !file.type.startsWith('video/')))) { setError('The selected file does not match the memory type.'); return; }
+    if ((kind === 'photo' || kind === 'video') && files.length === 0) { setError('Choose a photo or video for this memory.'); return; }
+    if (kind === 'video' && (files.length !== 1 || files.some(file => !file.type.startsWith('video/') || !ACCEPTED.includes(file.type) || file.size <= 0 || file.size > MAX_FILE_BYTES))) { setError('Choose exactly one valid MP4 or MOV video no larger than 50 MB.'); return; }
+    if (kind === 'photo' && (files.length > 10 || files.some(file => !file.type.startsWith('image/') || !ACCEPTED.includes(file.type) || file.size <= 0 || file.size > MAX_FILE_BYTES) || files.reduce((total, file) => total + file.size, 0) > 200 * 1024 * 1024)) { setError('Choose up to 10 valid JPG, PNG or WebP photos, 50 MB each and 200 MB total.'); return; }
     setSaving(true); setError(''); setNotice('');
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) { setSaving(false); window.location.replace('/login?next=' + encodeURIComponent('/memories/' + timelineId)); return; }
@@ -118,22 +144,34 @@ export default function MemoryTimelinePage() {
       occurred_on: occurredOn, milestone_type: kind === 'milestone' ? (milestone.trim() || null) : null, visibility
     }).select('id').single();
     if (insertError || !memory) { setError(insertError?.message ?? 'Could not save this memory.'); setSaving(false); return; }
-    if (file) {
+    const uploadedPaths: string[] = [];
+    for (const file of files) {
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100) || 'upload';
       const path = timeline.id + '/' + memory.id + '/' + crypto.randomUUID() + '-' + safeName;
       const { error: uploadError } = await supabase.storage.from('memory-media').upload(path, file, { contentType: file.type, upsert: false });
       if (uploadError) {
-        await supabase.from('memory_items').delete().eq('id', memory.id);
-        setError('The memory could not upload its media. ' + uploadError.message); setSaving(false); return;
+        const { error: storageCleanupError } = uploadedPaths.length
+          ? await supabase.storage.from('memory-media').remove(uploadedPaths)
+          : { error: null };
+        const { error: memoryCleanupError } = await supabase.from('memory_items').delete().eq('id', memory.id);
+        const cleanupFailed = Boolean(storageCleanupError || memoryCleanupError);
+        setError('The media upload stopped at ' + file.name + '. ' + (cleanupFailed
+          ? 'Automatic cleanup was incomplete; please contact support before retrying. '
+          : 'Earlier files and the draft memory were cleaned up. Please retry. ') + uploadError.message);
+        setSaving(false); return;
       }
+      uploadedPaths.push(path);
       const { error: mediaError } = await supabase.from('memory_media').insert({ memory_id: memory.id, storage_path: path, mime_type: file.type, byte_size: file.size });
       if (mediaError) {
-        await supabase.storage.from('memory-media').remove([path]);
-        await supabase.from('memory_items').delete().eq('id', memory.id);
-        setError('The media upload could not be registered. Please retry.'); setSaving(false); return;
+        const { error: storageCleanupError } = await supabase.storage.from('memory-media').remove(uploadedPaths);
+        const { error: memoryCleanupError } = await supabase.from('memory_items').delete().eq('id', memory.id);
+        setError(storageCleanupError || memoryCleanupError
+          ? 'The media metadata could not be saved and automatic cleanup was incomplete. Please contact support before retrying.'
+          : 'The media metadata could not be saved. Uploaded files and the draft memory were cleaned up; please retry.');
+        setSaving(false); return;
       }
     }
-    setCaption(''); setKind('story'); setMilestone(''); setVisibility('shared'); setFile(null); setShowComposer(false);
+    setCaption(''); setKind('story'); setMilestone(''); setVisibility('shared'); setFiles([]); setShowComposer(false);
     const input = document.getElementById('memory-file') as HTMLInputElement | null;
     if (input) input.value = '';
     setNotice(visibility === 'shared' ? 'Memory saved and shared with accepted family members.' : 'Memory saved privately.'); setSaving(false); await load();
@@ -352,9 +390,9 @@ export default function MemoryTimelinePage() {
     {showComposer && <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#273027]/50 p-0 backdrop-blur-sm sm:items-center sm:p-5" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setShowComposer(false); }}>
       <form onSubmit={addMemory} className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-[2rem] border border-white/70 bg-[#fffdf9] p-6 shadow-2xl sm:rounded-[2rem] sm:p-8">
         <div className="flex items-start justify-between gap-4"><div><p className="text-[10px] font-bold uppercase tracking-[.2em] text-[#a17d6e]">Save a little moment</p><h2 className="mt-2 font-serif text-3xl text-[#343b32]">{t('addMemory')}</h2><p className="mt-2 text-sm leading-6 text-[#777b70]">{t('addMemoryDescription')}</p></div><button type="button" aria-label="Close" onClick={() => setShowComposer(false)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f1eee7] text-lg text-[#62685c]">×</button></div>
-        <div className="mt-6 grid gap-4 sm:grid-cols-2"><div><label htmlFor="memory-kind" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('memoryType')}</label><select id="memory-kind" value={kind} onChange={e => setKind(e.target.value)} className="mt-2 min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"><option value="story">{t('writtenStory')}</option><option value="milestone">{t('milestone')}</option><option value="photo">{t('photo')}</option><option value="video">{t('video')}</option></select></div><div><label htmlFor="memory-date" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('dateHappened')}</label><input id="memory-date" type="date" value={occurredOn} onChange={e => setOccurredOn(e.target.value)} required className="mt-2 min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"/></div>
+        <div className="mt-6 grid gap-4 sm:grid-cols-2"><div><label htmlFor="memory-kind" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('memoryType')}</label><select id="memory-kind" value={kind} onChange={e => { setKind(e.target.value); setFiles([]); setError(''); const input = document.getElementById('memory-file') as HTMLInputElement | null; if (input) input.value = ''; }} className="mt-2 min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"><option value="story">{t('writtenStory')}</option><option value="milestone">{t('milestone')}</option><option value="photo">{t('photo')}</option><option value="video">{t('video')}</option></select></div><div><label htmlFor="memory-date" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('dateHappened')}</label><input id="memory-date" type="date" value={occurredOn} onChange={e => setOccurredOn(e.target.value)} required className="mt-2 min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"/></div>
         {kind === 'milestone' && <div className="sm:col-span-2"><label htmlFor="memory-milestone" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('milestoneName')}</label><input id="memory-milestone" value={milestone} onChange={e => setMilestone(e.target.value)} maxLength={80} placeholder="First smile, first steps…" className="mt-2 min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"/></div>}
-        {(kind === 'photo' || kind === 'video') && <div className="sm:col-span-2"><label htmlFor="memory-file" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{kind === 'photo' ? t('choosePhoto') : t('chooseVideo')}</label><input id="memory-file" type="file" accept={kind === 'photo' ? 'image/jpeg,image/png,image/webp' : 'video/mp4,video/quicktime'} onChange={onFileChange} className="mt-2 block min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white p-3 text-sm file:mr-3 file:rounded-full file:border-0 file:bg-[#edf1e9] file:px-4 file:py-2 file:font-semibold file:text-[#52634b]"/><p className="mt-2 text-xs text-[#8a8d82]">JPG, PNG, WebP, MP4 or MOV · up to 50 MB.</p></div>}
+        {(kind === 'photo' || kind === 'video') && <div className="sm:col-span-2"><label htmlFor="memory-file" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{kind === 'photo' ? t('choosePhoto') : t('chooseVideo')}</label><input id="memory-file" type="file" multiple={kind === 'photo'} accept={kind === 'photo' ? 'image/jpeg,image/png,image/webp' : 'video/mp4,video/quicktime'} onChange={onFileChange} className="mt-2 block min-h-12 w-full rounded-xl border border-[#e4ddd2] bg-white p-3 text-sm file:mr-3 file:rounded-full file:border-0 file:bg-[#edf1e9] file:px-4 file:py-2 file:font-semibold file:text-[#52634b]"/><p className="mt-2 text-xs text-[#8a8d82]">{kind === 'photo' ? 'Choose up to 10 photos · 50 MB each · 200 MB total.' : 'Choose one MP4 or MOV video · up to 50 MB.'}</p>{files.length > 0 && <ul className="mt-3 space-y-1 text-xs text-[#62685c]">{files.map((file, index) => <li key={file.name + file.lastModified + index} className="truncate">{file.name} · {(file.size / (1024 * 1024)).toFixed(1)} MB</li>)}</ul>}</div>}
         <div className="sm:col-span-2 rounded-2xl border border-[#e5e8df] bg-[#f7f8f3] p-4"><p className="text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">Who can see this memory?</p><div className="mt-3 flex flex-col gap-3 sm:flex-row"><label className="flex flex-1 cursor-pointer items-start gap-3 rounded-xl bg-white p-3"><input type="radio" name="memory-visibility" value="shared" checked={visibility === 'shared'} onChange={() => setVisibility('shared')} className="mt-1"/><span><span className="block text-sm font-semibold text-[#343b32]">Share with family</span><span className="mt-1 block text-xs leading-5 text-[#777b70]">All accepted timeline members can see this memory.</span></span></label><label className="flex flex-1 cursor-pointer items-start gap-3 rounded-xl bg-white p-3"><input type="radio" name="memory-visibility" value="private" checked={visibility === 'private'} onChange={() => setVisibility('private')} className="mt-1"/><span><span className="block text-sm font-semibold text-[#343b32]">Keep private</span><span className="mt-1 block text-xs leading-5 text-[#777b70]">Only you and the timeline owner can see it.</span></span></label></div></div><div className="sm:col-span-2"><label htmlFor="memory-caption" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('captionStory')}</label><textarea id="memory-caption" value={caption} onChange={e => setCaption(e.target.value)} maxLength={5000} rows={4} placeholder={t('captionPlaceholder')} className="mt-2 w-full resize-y rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base leading-6 text-[#343b32]"/></div></div>
         <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end"><button type="button" onClick={() => setShowComposer(false)} className="min-h-12 rounded-full border border-[#e4ddd2] px-6 py-3 text-sm font-semibold text-[#62685c]">Cancel</button><button disabled={saving || loading || !timeline} className="min-h-12 rounded-full bg-[#424c3e] px-7 py-3 text-sm font-semibold text-white disabled:opacity-50">{saving ? t('saving') : visibility === 'shared' ? 'Save to family journal' : 'Save privately'}</button></div>
       </form>
