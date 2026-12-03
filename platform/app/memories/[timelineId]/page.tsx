@@ -150,16 +150,25 @@ export default function MemoryTimelinePage() {
       const path = timeline.id + '/' + memory.id + '/' + crypto.randomUUID() + '-' + safeName;
       const { error: uploadError } = await supabase.storage.from('memory-media').upload(path, file, { contentType: file.type, upsert: false });
       if (uploadError) {
-        if (uploadedPaths.length) await supabase.storage.from('memory-media').remove(uploadedPaths);
-        await supabase.from('memory_items').delete().eq('id', memory.id);
-        setError('The media upload stopped at ' + file.name + '. Earlier files were cleaned up; please retry. ' + uploadError.message); setSaving(false); return;
+        const { error: storageCleanupError } = uploadedPaths.length
+          ? await supabase.storage.from('memory-media').remove(uploadedPaths)
+          : { error: null };
+        const { error: memoryCleanupError } = await supabase.from('memory_items').delete().eq('id', memory.id);
+        const cleanupFailed = Boolean(storageCleanupError || memoryCleanupError);
+        setError('The media upload stopped at ' + file.name + '. ' + (cleanupFailed
+          ? 'Automatic cleanup was incomplete; please contact support before retrying. '
+          : 'Earlier files and the draft memory were cleaned up. Please retry. ') + uploadError.message);
+        setSaving(false); return;
       }
       uploadedPaths.push(path);
       const { error: mediaError } = await supabase.from('memory_media').insert({ memory_id: memory.id, storage_path: path, mime_type: file.type, byte_size: file.size });
       if (mediaError) {
-        await supabase.storage.from('memory-media').remove(uploadedPaths);
-        await supabase.from('memory_items').delete().eq('id', memory.id);
-        setError('The media metadata could not be saved. Uploaded files were cleaned up; please retry.'); setSaving(false); return;
+        const { error: storageCleanupError } = await supabase.storage.from('memory-media').remove(uploadedPaths);
+        const { error: memoryCleanupError } = await supabase.from('memory_items').delete().eq('id', memory.id);
+        setError(storageCleanupError || memoryCleanupError
+          ? 'The media metadata could not be saved and automatic cleanup was incomplete. Please contact support before retrying.'
+          : 'The media metadata could not be saved. Uploaded files and the draft memory were cleaned up; please retry.');
+        setSaving(false); return;
       }
     }
     setCaption(''); setKind('story'); setMilestone(''); setVisibility('shared'); setFiles([]); setShowComposer(false);
