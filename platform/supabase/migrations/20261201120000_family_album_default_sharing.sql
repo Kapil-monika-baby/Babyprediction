@@ -6,3 +6,5 @@
 
 alter table public.memory_items
   alter column visibility set default 'shared';
+
+-- Migration intentionally does not UPDATE historical private rows.
