@@ -297,8 +297,9 @@ export default function MemoryTimelinePage() {
     if (timeline?.owner_id !== currentUser && memory.created_by !== currentUser) return;
     if (!window.confirm('Delete this memory? This cannot be undone.')) return;
     setError(''); setNotice('');
-    const { data: mediaRows } = await supabase.from('memory_media').select('storage_path').eq('memory_id', memory.id);
-    if (mediaRows?.length) {
+    const { data: mediaRows, error: mediaQueryError } = await supabase.from('memory_media').select('storage_path').eq('memory_id', memory.id);
+    if (mediaQueryError || !mediaRows) { setError('Could not verify this memory’s media files. Nothing was deleted. Please try again.'); return; }
+    if (mediaRows.length) {
       const { error: removeError } = await supabase.storage.from('memory-media').remove(mediaRows.map(row => row.storage_path));
       if (removeError) { setError('Could not remove the media file. Nothing was deleted. ' + removeError.message); return; }
     }
