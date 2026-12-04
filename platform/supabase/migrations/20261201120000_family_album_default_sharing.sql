@@ -1,14 +1,8 @@
 -- Family album model:
--- Accepted timeline members can read all existing memories by default.
--- Private is an explicit exception; guest share links remain separate.
---
--- Before this change the composer always inserted visibility='private' and
--- offered no privacy choice. Therefore existing private rows were the old
--- default, not an explicit user selection. Promote those rows to shared,
--- then make shared the database default for future inserts.
-update public.memory_items
-set visibility = 'shared'
-where visibility = 'private';
+-- Accepted timeline members can read shared memories by default.
+-- Existing private memories retain their explicitly stored visibility;
+-- never bulk-change privacy choices during a release migration.
+-- Guest share links remain separate from family timeline visibility.
 
 alter table public.memory_items
   alter column visibility set default 'shared';
