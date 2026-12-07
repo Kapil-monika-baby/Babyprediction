@@ -36,16 +36,16 @@ Deno.serve(async (req: Request) => {
     if (shareError) throw shareError;
     if (shareRow.expires_at && new Date(shareRow.expires_at).getTime() <= Date.now()) return json(410, { error: "This share link has expired." });
     if (item.deleted_at) return json(404, { error: "This memory is no longer available." });
-    const { data: mediaRows, error: mediaError } = await admin.from("memory_media").select("storage_path,mime_type").eq("memory_id", item.id).limit(1);
+    const { data: mediaRows, error: mediaError } = await admin.from("memory_media")
+      .select("storage_path,mime_type").eq("memory_id", item.id).order("created_at", { ascending: true }).limit(10);
     if (mediaError) throw mediaError;
-    let mediaUrl: string | null = null;
-    let mediaType: string | null = null;
-    if (mediaRows?.[0]) {
-      const { data: signed, error: signedError } = await admin.storage.from("memory-media").createSignedUrl(mediaRows[0].storage_path, 300);
+    const media: Array<{ url: string; type: string }> = [];
+    for (const row of mediaRows ?? []) {
+      const { data: signed, error: signedError } = await admin.storage.from("memory-media").createSignedUrl(row.storage_path, 300);
       if (signedError) throw signedError;
-      mediaUrl = signed.signedUrl; mediaType = mediaRows[0].mime_type;
+      media.push({ url: signed.signedUrl, type: row.mime_type });
     }
-    return json(200, { memory: { kind: item.kind, caption: item.caption, occurredOn: item.occurred_on, milestone: item.milestone_type, mediaUrl, mediaType } });
+    return json(200, { memory: { kind: item.kind, caption: item.caption, occurredOn: item.occurred_on, milestone: item.milestone_type, media } });
   } catch (error) {
     console.error("Shared memory resolution failed", error);
     return json(500, { error: "We could not open this memory. Please try again." });
