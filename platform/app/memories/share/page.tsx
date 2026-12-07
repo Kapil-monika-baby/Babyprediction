@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { supabase } from '../../../lib/supabase-browser';
 import { MEMORY_LANGUAGES, useMemoryLanguage } from '../memory-language';
 
-type SharedMemory = { kind: string; caption: string; occurredOn: string; milestone: string | null; mediaUrl: string | null; mediaType: string | null };
+type SharedMemory = { kind: string; caption: string; occurredOn: string; milestone: string | null; media: Array<{ url: string; type: string }> };
 
 export default function SharedMemoryPage() {
   const { language, setLanguage, t } = useMemoryLanguage();
@@ -41,7 +41,9 @@ export default function SharedMemoryPage() {
       <div className="relative overflow-hidden bg-[linear-gradient(125deg,#f2e5dc,#e8d8cc_58%,#dce4d5)] p-7 sm:p-9"><div className="absolute -right-10 -top-16 h-64 w-64 rounded-full border border-white/60"/><div className="relative flex items-center justify-between gap-3"><p className="text-[10px] font-bold uppercase tracking-[.22em] text-[#80685a]">GOODNEWS BABY · A FAMILY MOMENT</p><label className="flex items-center gap-2 rounded-full border border-white/70 bg-white/50 px-3 py-2 text-xs font-semibold text-[#62685c]"><span>{t('language')}</span><select aria-label={t('language')} value={language} onChange={e => setLanguage(e.target.value as (typeof MEMORY_LANGUAGES)[number]['code'])} className="max-w-[6rem] bg-transparent">{MEMORY_LANGUAGES.map(item => <option key={item.code} value={item.code}>{item.nativeName}</option>)}</select></label></div><h1 className="relative mt-7 max-w-xl font-serif text-3xl leading-tight tracking-tight sm:text-4xl">{t('sharePageTitle')}</h1><p className="relative mt-3 max-w-xl text-sm leading-7 text-[#62685c]">{t('sharePageIntro')}</p></div>
       <div className="p-6 sm:p-9">
         {loading ? <div className="animate-pulse space-y-4"><div className="h-72 rounded-[1.5rem] bg-[#eee9e1]"/><div className="h-4 w-1/3 rounded bg-[#eee9e1]"/><div className="h-4 w-2/3 rounded bg-[#eee9e1]"/></div> : error ? <div role="alert" className="rounded-2xl border border-[#e8c5bd] bg-[#fff4ef] p-5 text-sm leading-7 text-[#8b4037]"><span className="mb-3 block font-serif text-2xl">This moment is unavailable</span>{error}</div> : memory ? <>
-          {memory.mediaUrl && (memory.mediaType?.startsWith('video/') ? <video controls preload="metadata" src={memory.mediaUrl} className="max-h-[36rem] w-full rounded-[1.5rem] bg-[#eee9e1] object-contain"/> : <img src={memory.mediaUrl} alt="A shared family memory" className="max-h-[36rem] w-full rounded-[1.5rem] bg-[#eee9e1] object-contain"/>)}
+          {memory.media.map((media, index) => media.type.startsWith('video/')
+            ? <video key={media.url} controls preload="metadata" src={media.url} aria-label={'Shared family memory video ' + (index + 1)} className="mt-3 max-h-[36rem] w-full rounded-[1.5rem] bg-[#eee9e1] object-contain first:mt-0"/>
+            : <img key={media.url} src={media.url} alt={'Shared family memory photo ' + (index + 1)} loading="lazy" className="mt-3 max-h-[36rem] w-full rounded-[1.5rem] bg-[#eee9e1] object-contain first:mt-0"/>)}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3"><span className="rounded-full bg-[#edf1e9] px-4 py-2 text-[10px] font-bold uppercase tracking-[.13em] text-[#62715b]">{memory.milestone || memory.kind}</span><time className="text-xs text-[#92948a]">{new Date(memory.occurredOn + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}</time></div>
           {memory.caption && <p className="mt-6 whitespace-pre-wrap break-words font-serif text-lg leading-8 text-[#555d50]">{memory.caption}</p>}
         </> : null}
