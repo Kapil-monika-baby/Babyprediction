@@ -40,13 +40,19 @@ export default function AcceptMemoryInvitationPage() {
     if (!token || !signedIn || accepting) return;
     setAccepting(true);
     setError('');
-    const { data, error: acceptError } = await supabase.functions.invoke('accept-memory-invitation', { body: { token } });
-    if (acceptError || !data?.timelineId) {
-      setError(data?.error || acceptError?.message || 'We could not accept this invitation. Check the invited email and try again.');
+    try {
+      const { data, error: acceptError } = await supabase.functions.invoke('accept-memory-invitation', { body: { token } });
+      if (acceptError || !data?.timelineId) {
+        setError(data?.error || acceptError?.message || 'We could not accept this invitation. Check the invited email and try again.');
+        return;
+      }
+      router.replace('/memories/' + data.timelineId);
+    } catch {
+      // A network interruption must leave the invite page usable for retry.
+      setError('We could not accept this invitation due to a connection issue. Please try again.');
+    } finally {
       setAccepting(false);
-      return;
     }
-    router.replace('/memories/' + data.timelineId);
   }
 
   const loginHref = '/login?next=' + encodeURIComponent('/memories/invite?token=' + token);
