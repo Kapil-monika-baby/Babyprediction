@@ -1,0 +1,51 @@
+-- Enforce the intended private/shared distinction for family memories.
+-- Timeline owners can see all memories; accepted members can see shared memories
+-- and their own private memories only. Apply in staging and verify with two accounts.
+
+drop policy if exists "memory items read members" on public.memory_items;
+create policy "memory items read members"
+on public.memory_items
+for select
+to authenticated
+using (
+  deleted_at is null
+  and exists (
+    select 1
+    from public.memory_timelines mt
+    where mt.id = memory_items.timeline_id
+      and (
+        mt.owner_id = (select auth.uid())
+        or (
+          public.is_memory_timeline_member(mt.id)
+          and (
+            memory_items.visibility = 'shared'
+            or memory_items.created_by = (select auth.uid())
+          )
+        )
+      )
+  )
+);
+
+drop policy if exists "memory storage read members" on storage.objects;
+create policy "memory storage read members"
+on storage.objects
+for select
+to authenticated
+using (
+  bucket_id = 'memory-media'
+  and exists (
+    select 1
+    from public.memory_items mi
+    join public.memory_timelines mt on mt.id = mi.timeline_id
+    where mt.id::text = (storage.foldername(name))[1]
+      and mi.id::text = (storage.foldername(name))[2]
+      and mi.deleted_at is null
+      and (
+        mt.owner_id = (select auth.uid())
+        or (
+          public.is_memory_timeline_member(mt.id)
+          and (mi.visibility = 'shared' or mi.created_by = (select auth.uid()))
+        )
+      )
+  )
+);
