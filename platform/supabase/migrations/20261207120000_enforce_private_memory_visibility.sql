@@ -16,7 +16,7 @@ using (
       and (
         mt.owner_id = (select auth.uid())
         or (
-          public.is_memory_timeline_member(mt.id)
+          exists (select 1 from public.memory_members mm where mm.timeline_id = mt.id and mm.user_id = (select auth.uid()) and mm.accepted_at is not null)
           and (
             memory_items.visibility = 'shared'
             or memory_items.created_by = (select auth.uid())
@@ -43,7 +43,7 @@ using (
       and (
         mt.owner_id = (select auth.uid())
         or (
-          public.is_memory_timeline_member(mt.id)
+          exists (select 1 from public.memory_members mm where mm.timeline_id = mt.id and mm.user_id = (select auth.uid()) and mm.accepted_at is not null)
           and (mi.visibility = 'shared' or mi.created_by = (select auth.uid()))
         )
       )
