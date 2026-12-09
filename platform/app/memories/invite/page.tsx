@@ -58,8 +58,12 @@ export default function AcceptMemoryInvitationPage() {
           }
         }
         const status = acceptError && 'status' in acceptError ? Number(acceptError.status) : 0;
-        if (!serverMessage && status === 400) {
-          serverMessage = 'This invitation could not be accepted. It may already have been used, expired, or belong to a different email address. Ask the timeline owner for a fresh invitation if needed.';
+        // The Supabase JS Functions client often replaces the Edge Function's
+        // JSON error body with this generic message. In that case, show useful
+        // invitation-specific guidance rather than leaking the SDK wording.
+        const sdkMessage = acceptError instanceof Error ? acceptError.message : '';
+        if (!serverMessage && (status === 400 || sdkMessage.includes('non-2xx status code'))) {
+          serverMessage = 'This invitation could not be accepted. It may already have been used, expired, or belong to a different email address. If you already joined this timeline, open Memories to continue. Otherwise, check the invited email or ask the owner for a fresh link.';
         }
         setError(serverMessage || 'We could not accept this invitation. Check the invited email and whether the link is still valid, then try again.');
         return;
