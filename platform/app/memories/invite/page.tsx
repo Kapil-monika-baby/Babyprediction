@@ -41,31 +41,33 @@ export default function AcceptMemoryInvitationPage() {
     setAccepting(true);
     setError('');
     try {
-      const { data, error: acceptError } = await supabase.functions.invoke('accept-memory-invitation', { body: { token } });
-      if (acceptError || !data?.timelineId) {
-        // Supabase returns non-2xx Edge Function responses as an error object;
-        // the useful, safe message is in the response body, not error.message.
-        let serverMessage = typeof data?.error === 'string' ? data.error : '';
-        const context = acceptError && 'context' in acceptError ? acceptError.context : null;
-        // Supabase FunctionsHttpError may expose the response as context, but
-        // SDK/runtime versions differ in whether it is a native Response.
-        if (!serverMessage && context && typeof context === 'object' && 'json' in context && typeof context.json === 'function') {
-          try {
-            const payload = await (context as Response).clone().json() as { error?: unknown };
-            if (typeof payload.error === 'string') serverMessage = payload.error;
-          } catch {
-            // Use status-specific copy below if the response body isn't readable.
-          }
-        }
-        const status = acceptError && 'status' in acceptError ? Number(acceptError.status) : 0;
-        // The Supabase JS Functions client often replaces the Edge Function's
-        // JSON error body with this generic message. In that case, show useful
-        // invitation-specific guidance rather than leaking the SDK wording.
-        const sdkMessage = acceptError instanceof Error ? acceptError.message : '';
-        if (!serverMessage && (status === 400 || sdkMessage.includes('non-2xx status code'))) {
-          serverMessage = 'This invitation could not be accepted. It may already have been used, expired, or belong to a different email address. If you already joined this timeline, open Memories to continue. Otherwise, check the invited email or ask the owner for a fresh link.';
-        }
-        setError(serverMessage || 'We could not accept this invitation. Check the invited email and whether the link is still valid, then try again.');
+      // Use fetch directly instead of supabase.functions.invoke: the SDK wraps
+      // non-2xx responses in a generic error and hides the Edge Function JSON.
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session?.access_token) {
+        setError('Your sign-in session has expired. Please sign in again with the invited email.');
+        return;
+      }
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (!supabaseUrl || !supabaseAnonKey) {
+        setError('Invitation acceptance is temporarily unavailable. Please try again later.');
+        return;
+      }
+      const response = await fetch(`${supabaseUrl}/functions/v1/accept-memory-invitation`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': supabaseAnonKey,
+          'Authorization': `Bearer ${sessionData.session.access_token}`,
+        },
+        body: JSON.stringify({ token }),
+      });
+      const payload = await response.json().catch(() => ({})) as { error?: unknown; timelineId?: unknown };
+      if (!response.ok || typeof payload.timelineId !== 'string') {
+        setError(typeof payload.error === 'string'
+          ? payload.error
+          : 'We could not accept this invitation. Check the invited email and whether the link is still valid, then try again.');
         return;
       }
       router.replace('/memories/' + data.timelineId);
