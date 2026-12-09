@@ -43,7 +43,19 @@ export default function AcceptMemoryInvitationPage() {
     try {
       const { data, error: acceptError } = await supabase.functions.invoke('accept-memory-invitation', { body: { token } });
       if (acceptError || !data?.timelineId) {
-        setError(data?.error || acceptError?.message || 'We could not accept this invitation. Check the invited email and try again.');
+        // Supabase returns non-2xx Edge Function responses as an error object;
+        // the useful, safe message is in the response body, not error.message.
+        let serverMessage = typeof data?.error === 'string' ? data.error : '';
+        const context = acceptError && 'context' in acceptError ? acceptError.context : null;
+        if (!serverMessage && context instanceof Response) {
+          try {
+            const payload = await context.clone().json() as { error?: unknown };
+            if (typeof payload.error === 'string') serverMessage = payload.error;
+          } catch {
+            // Fall back to a friendly message if the response isn't JSON.
+          }
+        }
+        setError(serverMessage || 'We could not accept this invitation. Check the invited email and whether the link is still valid, then try again.');
         return;
       }
       router.replace('/memories/' + data.timelineId);
