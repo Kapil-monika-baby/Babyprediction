@@ -47,13 +47,19 @@ export default function AcceptMemoryInvitationPage() {
         // the useful, safe message is in the response body, not error.message.
         let serverMessage = typeof data?.error === 'string' ? data.error : '';
         const context = acceptError && 'context' in acceptError ? acceptError.context : null;
-        if (!serverMessage && context instanceof Response) {
+        // Supabase FunctionsHttpError may expose the response as context, but
+        // SDK/runtime versions differ in whether it is a native Response.
+        if (!serverMessage && context && typeof context === 'object' && 'json' in context && typeof context.json === 'function') {
           try {
-            const payload = await context.clone().json() as { error?: unknown };
+            const payload = await (context as Response).clone().json() as { error?: unknown };
             if (typeof payload.error === 'string') serverMessage = payload.error;
           } catch {
-            // Fall back to a friendly message if the response isn't JSON.
+            // Use status-specific copy below if the response body isn't readable.
           }
+        }
+        const status = acceptError && 'status' in acceptError ? Number(acceptError.status) : 0;
+        if (!serverMessage && status === 400) {
+          serverMessage = 'This invitation could not be accepted. It may already have been used, expired, or belong to a different email address. Ask the timeline owner for a fresh invitation if needed.';
         }
         setError(serverMessage || 'We could not accept this invitation. Check the invited email and whether the link is still valid, then try again.');
         return;
