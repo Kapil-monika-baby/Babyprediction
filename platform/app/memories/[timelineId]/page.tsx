@@ -76,7 +76,7 @@ export default function MemoryTimelinePage() {
       setMembers(((memberRows ?? []) as FamilyMember[]).map(member => {
         const invitation = invitationByJoinDate.get(member.accepted_at ?? '');
         return { ...member, label: invitation?.name || invitation?.email || 'Family member' };
-      })));
+      }));
       setPendingInvitations((invitationRows ?? []) as FamilyInvitation[]);
     } else { setMembers([]); setPendingInvitations([]); }
     const { data: memoryData, error: memoryError } = await supabase.from('memory_items').select('id,kind,caption,occurred_on,milestone_type,created_at,created_by,visibility').eq('timeline_id', timelineId).is('deleted_at', null).order('occurred_on', { ascending: false });
