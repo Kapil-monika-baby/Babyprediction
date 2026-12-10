@@ -36,6 +36,7 @@ export default function MemoryTimelinePage() {
   const [notice, setNotice] = useState('');
   const [currentUser, setCurrentUser] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteName, setInviteName] = useState('');
   const [inviteLink, setInviteLink] = useState('');
   const [inviting, setInviting] = useState(false);
   const [sharingMemory, setSharingMemory] = useState('');
@@ -70,9 +71,12 @@ export default function MemoryTimelinePage() {
         supabase.from('memory_members').select('id,user_id,created_at,accepted_at').eq('timeline_id', timelineId).neq('user_id', user.id).order('created_at', { ascending: true }),
         supabase.from('memory_invitations').select('id,invited_email,expires_at,created_at').eq('timeline_id', timelineId).is('accepted_at', null).is('revoked_at', null).gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false })
       ]);
-      const acceptedInvitations = await supabase.from('memory_invitations').select('invited_email,accepted_at').eq('timeline_id', timelineId).not('accepted_at', 'is', null);
-      const emailByJoinDate = new Map((acceptedInvitations.data ?? []).map(row => [row.accepted_at, row.invited_email]));
-      setMembers(((memberRows ?? []) as FamilyMember[]).map(member => ({ ...member, label: emailByJoinDate.get(member.accepted_at ?? '') || 'Family member (email unavailable)' })));
+      const acceptedInvitations = await supabase.from('memory_invitations').select('invited_email,invited_name,accepted_at').eq('timeline_id', timelineId).not('accepted_at', 'is', null);
+      const invitationByJoinDate = new Map((acceptedInvitations.data ?? []).map(row => [row.accepted_at, { email: row.invited_email, name: row.invited_name }]));
+      setMembers(((memberRows ?? []) as FamilyMember[]).map(member => {
+        const invitation = invitationByJoinDate.get(member.accepted_at ?? '');
+        return { ...member, label: invitation?.name || invitation?.email || 'Family member' };
+      }));
       setPendingInvitations((invitationRows ?? []) as FamilyInvitation[]);
     } else { setMembers([]); setPendingInvitations([]); }
     const { data: memoryData, error: memoryError } = await supabase.from('memory_items').select('id,kind,caption,occurred_on,milestone_type,created_at,created_by,visibility').eq('timeline_id', timelineId).is('deleted_at', null).order('occurred_on', { ascending: false });
@@ -184,7 +188,7 @@ export default function MemoryTimelinePage() {
     if (!timeline || timeline.owner_id !== currentUser || inviting) return;
     setInviting(true); setError(''); setNotice(''); setInviteLink('');
     const { data, error: inviteError } = await supabase.functions.invoke('create-memory-invitation', {
-      body: { timelineId: timeline.id, email: inviteEmail.trim().toLowerCase() },
+      body: { timelineId: timeline.id, email: inviteEmail.trim().toLowerCase(), name: inviteName.trim() },
     });
     if (inviteError || !data?.token) {
       setError(data?.error || inviteError?.message || 'Could not create the invitation. Please retry.');
@@ -194,6 +198,7 @@ export default function MemoryTimelinePage() {
     setInviteLink(link);
     setNotice('Invitation link created. It expires ' + new Date(data.expiresAt).toLocaleString() + ' and only the invited email can accept it.');
     setInviteEmail('');
+    setInviteName('');
     setInviting(false);
   }
 
@@ -361,7 +366,7 @@ export default function MemoryTimelinePage() {
       {timeline?.owner_id === currentUser && <details className="group mt-5 overflow-hidden rounded-[1.7rem] border border-[#e8e1d7] bg-[#fffdf9]">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-5 sm:p-6"><span className="flex items-center gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#eaf0e6] text-xl">♡</span><span><span className="block font-serif text-xl text-[#343b32]">{t('inviteFamily')}</span><span className="mt-1 block text-xs text-[#8a8d82]">Bring grandparents and the people you love into this journal</span></span></span><span className="text-xl text-[#8a8d82] transition group-open:rotate-180">⌄</span></summary>
         <div className="border-t border-[#eee8df] px-5 pb-5 pt-4 sm:px-6 sm:pb-6"><p className="max-w-2xl text-sm leading-6 text-[#777b70]">{t('inviteDescription')}</p>
-          <form onSubmit={createInvitation} className="mt-4 flex flex-col gap-3 sm:flex-row"><label htmlFor="memory-invite-email" className="sr-only">Family member email address</label><input id="memory-invite-email" type="email" autoComplete="email" required maxLength={320} value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder="family.member@example.com" className="min-h-12 min-w-0 flex-1 rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"/><button disabled={inviting || loading} className="min-h-12 rounded-xl bg-[#424c3e] px-5 py-3 text-sm font-semibold text-white hover:bg-[#303a2e] disabled:opacity-50">{inviting ? t('creatingInvite') : t('createInvite')}</button></form>
+          <form onSubmit={createInvitation} className="mt-4 flex flex-col gap-3 sm:flex-row"><label htmlFor="memory-invite-name" className="sr-only">Family member display name (optional)</label><input id="memory-invite-name" type="text" autoComplete="name" maxLength={100} value={inviteName} onChange={e => setInviteName(e.target.value)} placeholder="Name (optional)" className="min-h-12 min-w-0 flex-1 rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"/><label htmlFor="memory-invite-email" className="sr-only">Family member email address</label><input id="memory-invite-email" type="email" autoComplete="email" required maxLength={320} value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder="family.member@example.com" className="min-h-12 min-w-0 flex-1 rounded-xl border border-[#e4ddd2] bg-white px-4 py-3 text-base text-[#343b32]"/><button disabled={inviting || loading} className="min-h-12 rounded-xl bg-[#424c3e] px-5 py-3 text-sm font-semibold text-white hover:bg-[#303a2e] disabled:opacity-50">{inviting ? t('creatingInvite') : t('createInvite')}</button></form>
           {inviteLink && <div className="mt-4 rounded-2xl bg-[#f2f4ed] p-4"><label htmlFor="memory-invite-link" className="block text-xs font-bold uppercase tracking-[.12em] text-[#62685c]">{t('inviteLinkLabel')}</label><input id="memory-invite-link" readOnly value={inviteLink} onFocus={e => e.currentTarget.select()} className="mt-2 w-full rounded-lg border border-[#dfe5d9] bg-white px-3 py-3 text-xs"/><button type="button" onClick={() => void copyInvitationLink()} className="mt-3 rounded-full bg-[#424c3e] px-4 py-2.5 text-xs font-semibold text-white">{t('copyInvite')}</button></div>}
         </div>
       </details>}

@@ -41,12 +41,36 @@ export default function AcceptMemoryInvitationPage() {
     setAccepting(true);
     setError('');
     try {
-      const { data, error: acceptError } = await supabase.functions.invoke('accept-memory-invitation', { body: { token } });
-      if (acceptError || !data?.timelineId) {
-        setError(data?.error || acceptError?.message || 'We could not accept this invitation. Check the invited email and try again.');
+      // Use fetch directly instead of supabase.functions.invoke: the SDK wraps
+      // non-2xx responses in a generic error and hides the Edge Function JSON.
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session?.access_token) {
+        setError('Your sign-in session has expired. Please sign in again with the invited email.');
         return;
       }
-      router.replace('/memories/' + data.timelineId);
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (!supabaseUrl || !supabaseAnonKey) {
+        setError('Invitation acceptance is temporarily unavailable. Please try again later.');
+        return;
+      }
+      const response = await fetch(`${supabaseUrl}/functions/v1/accept-memory-invitation`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': supabaseAnonKey,
+          'Authorization': `Bearer ${sessionData.session.access_token}`,
+        },
+        body: JSON.stringify({ token }),
+      });
+      const payload = await response.json().catch(() => ({})) as { error?: unknown; timelineId?: unknown };
+      if (!response.ok || typeof payload.timelineId !== 'string') {
+        setError(typeof payload.error === 'string'
+          ? payload.error
+          : 'We could not accept this invitation. Check the invited email and whether the link is still valid, then try again.');
+        return;
+      }
+      router.replace('/memories/' + payload.timelineId);
     } catch {
       // A network interruption must leave the invite page usable for retry.
       setError('We could not accept this invitation due to a connection issue. Please try again.');

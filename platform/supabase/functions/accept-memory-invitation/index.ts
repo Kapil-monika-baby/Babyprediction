@@ -62,10 +62,15 @@ Deno.serve(async (req: Request) => {
     );
 
     if (acceptError) {
-      // Keep token validity and invitation-email details out of the response.
+      // Do not expose raw database errors or invitation/token details.
       console.warn("Memory invitation acceptance rejected", acceptError.code);
+      if (acceptError.code === "42501") {
+        return json(403, {
+          error: "This invitation is for a different email address. Sign in with the verified email the family owner invited, then try again.",
+        });
+      }
       return json(400, {
-        error: "We couldn't accept this invitation. Check that you're signed in with the invited email and that the link has not expired or already been used.",
+        error: "We couldn't accept this invitation. Check that the link is valid, hasn't expired or been revoked, and try again.",
       });
     }
     if (typeof timelineId !== "string") {
