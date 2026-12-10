@@ -70,7 +70,7 @@ export default function AcceptMemoryInvitationPage() {
           : 'We could not accept this invitation. Check the invited email and whether the link is still valid, then try again.');
         return;
       }
-      router.replace('/memories/' + data.timelineId);
+      router.replace('/memories/' + payload.timelineId);
     } catch {
       // A network interruption must leave the invite page usable for retry.
       setError('We could not accept this invitation due to a connection issue. Please try again.');
