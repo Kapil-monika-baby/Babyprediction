@@ -63,11 +63,37 @@ export default function AcceptMemoryInvitationPage() {
         },
         body: JSON.stringify({ token }),
       });
-      const payload = await response.json().catch(() => ({})) as { error?: unknown; timelineId?: unknown };
+      const payload = await response.json().catch(() => ({})) as {
+        error?: unknown;
+        message?: unknown;
+        code?: unknown;
+        timelineId?: unknown;
+      };
       if (!response.ok || typeof payload.timelineId !== 'string') {
-        setError(typeof payload.error === 'string'
-          ? payload.error
-          : 'We could not accept this invitation. Check the invited email and whether the link is still valid, then try again.');
+        const serverMessage = [payload.error, payload.message, payload.code]
+          .filter((value): value is string => typeof value === 'string')
+          .join(' ')
+          .toLowerCase();
+        const emailMismatch = response.status === 401 || response.status === 403
+          || serverMessage.includes('42501')
+          || serverMessage.includes('invited email')
+          || serverMessage.includes('email address that was invited')
+          || serverMessage.includes('different email')
+          || serverMessage.includes('email mismatch');
+
+        if (emailMismatch) {
+          setError('This invitation is for another email address. Sign in with the verified email the family owner invited, then try again.');
+        } else if (serverMessage.includes('edge function returned a non-2xx status code')
+          || serverMessage.includes('non-2xx')
+          || !serverMessage) {
+          // Older deployed Edge Function versions may return only a generic
+          // error. Give invitees useful guidance without exposing backend details.
+          setError('We couldn’t accept this invitation. Make sure you’re signed in with the verified email the owner invited, and check that the link hasn’t expired or been revoked.');
+        } else {
+          setError(typeof payload.error === 'string' ? payload.error
+            : typeof payload.message === 'string' ? payload.message
+            : 'We couldn’t accept this invitation. Check your invited email and that the link is still valid, then try again.');
+        }
         return;
       }
       router.replace('/memories/' + payload.timelineId);
