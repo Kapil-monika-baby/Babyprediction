@@ -3,7 +3,16 @@ export function storagePath(value: unknown): string | null {
   const input = value.trim();
   const marker = "/storage/v1/object/public/game-images/";
   const at = input.indexOf(marker);
-  if (at >= 0) return decodeURIComponent(input.slice(at + marker.length).split("?")[0]);
+  if (at >= 0) {
+    const encodedPath = input.slice(at + marker.length).split("?")[0];
+    try {
+      return decodeURIComponent(encodedPath);
+    } catch {
+      // Ignore malformed legacy URLs; the authenticated Storage ownership
+      // sweep below is the fallback for objects owned by this user.
+      return null;
+    }
+  }
   if (/^https?:\/\//i.test(input)) return null;
   return input.replace(/^\/+/, "");
 }
