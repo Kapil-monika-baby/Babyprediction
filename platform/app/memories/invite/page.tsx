@@ -41,12 +41,62 @@ export default function AcceptMemoryInvitationPage() {
     setAccepting(true);
     setError('');
     try {
-      const { data, error: acceptError } = await supabase.functions.invoke('accept-memory-invitation', { body: { token } });
-      if (acceptError || !data?.timelineId) {
-        setError(data?.error || acceptError?.message || 'We could not accept this invitation. Check the invited email and try again.');
+      // Use fetch directly instead of supabase.functions.invoke: the SDK wraps
+      // non-2xx responses in a generic error and hides the Edge Function JSON.
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session?.access_token) {
+        setError('Your sign-in session has expired. Please sign in again with the invited email.');
         return;
       }
-      router.replace('/memories/' + data.timelineId);
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (!supabaseUrl || !supabaseAnonKey) {
+        setError('Invitation acceptance is temporarily unavailable. Please try again later.');
+        return;
+      }
+      const response = await fetch(`${supabaseUrl}/functions/v1/accept-memory-invitation`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': supabaseAnonKey,
+          'Authorization': `Bearer ${sessionData.session.access_token}`,
+        },
+        body: JSON.stringify({ token }),
+      });
+      const payload = await response.json().catch(() => ({})) as {
+        error?: unknown;
+        message?: unknown;
+        code?: unknown;
+        timelineId?: unknown;
+      };
+      if (!response.ok || typeof payload.timelineId !== 'string') {
+        const serverMessage = [payload.error, payload.message, payload.code]
+          .filter((value): value is string => typeof value === 'string')
+          .join(' ')
+          .toLowerCase();
+        const emailMismatch = response.status === 401 || response.status === 403
+          || serverMessage.includes('42501')
+          || serverMessage.includes('invited email')
+          || serverMessage.includes('email address that was invited')
+          || serverMessage.includes('different email')
+          || serverMessage.includes('email mismatch');
+
+        if (emailMismatch) {
+          setError('This invitation is for another email address. Sign in with the verified email the family owner invited, then try again.');
+        } else if (serverMessage.includes('edge function returned a non-2xx status code')
+          || serverMessage.includes('non-2xx')
+          || !serverMessage) {
+          // Older deployed Edge Function versions may return only a generic
+          // error. Give invitees useful guidance without exposing backend details.
+          setError('We couldn’t accept this invitation. Make sure you’re signed in with the verified email the owner invited, and check that the link hasn’t expired or been revoked.');
+        } else {
+          setError(typeof payload.error === 'string' ? payload.error
+            : typeof payload.message === 'string' ? payload.message
+            : 'We couldn’t accept this invitation. Check your invited email and that the link is still valid, then try again.');
+        }
+        return;
+      }
+      router.replace('/memories/' + payload.timelineId);
     } catch {
       // A network interruption must leave the invite page usable for retry.
       setError('We could not accept this invitation due to a connection issue. Please try again.');

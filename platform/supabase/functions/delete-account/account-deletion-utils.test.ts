@@ -14,6 +14,11 @@ Deno.test("storagePath extracts bucket paths and ignores external URLs", () => {
     throw new Error("public storage URL parsing failed");
   }
   if (storagePath(null) !== null) throw new Error("null path should be ignored");
+  if (
+    storagePath("https://project.supabase.co/storage/v1/object/public/game-images/bad%ZZ.jpg") !== null
+  ) {
+    throw new Error("malformed URL encoding should be ignored safely");
+  }
 });
 
 Deno.test("chunks splits IDs into bounded groups", () => {

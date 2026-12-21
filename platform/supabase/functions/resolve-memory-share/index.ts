@@ -26,16 +26,19 @@ Deno.serve(async (req: Request) => {
   const admin = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
   try {
     const tokenHash = await sha256Hex(token);
-    const { data: share, error } = await admin.from("memory_share_links")
-      .select("id,memory_items!inner(id,kind,caption,occurred_on,milestone_type,deleted_at)")
-      .eq("token_hash", tokenHash).is("revoked_at", null).maybeSingle();
-    if (error) throw error;
-    if (!share) return json(404, { error: "This share link is invalid or has been revoked." });
-    const item = share.memory_items as unknown as { id: string; kind: string; caption: string; occurred_on: string; milestone_type: string | null; deleted_at: string | null };
-    const { data: shareRow, error: shareError } = await admin.from("memory_share_links").select("expires_at").eq("id", share.id).single();
+    // Query the share row and memory separately to avoid PostgREST relationship
+    // embedding returning an unexpected array/null shape across schema versions.
+    const { data: share, error: shareError } = await admin.from("memory_share_links")
+      .select("id,memory_id,expires_at,revoked_at")
+      .eq("token_hash", tokenHash).maybeSingle();
     if (shareError) throw shareError;
-    if (shareRow.expires_at && new Date(shareRow.expires_at).getTime() <= Date.now()) return json(410, { error: "This share link has expired." });
-    if (item.deleted_at) return json(404, { error: "This memory is no longer available." });
+    if (!share || share.revoked_at) return json(404, { error: "This share link is invalid or has been revoked." });
+    if (share.expires_at && new Date(share.expires_at).getTime() <= Date.now()) return json(410, { error: "This share link has expired." });
+    const { data: item, error: memoryError } = await admin.from("memory_items")
+      .select("id,kind,caption,occurred_on,milestone_type,deleted_at")
+      .eq("id", share.memory_id).maybeSingle();
+    if (memoryError) throw memoryError;
+    if (!item || item.deleted_at) return json(404, { error: "This memory is no longer available." });
     const { data: mediaRows, error: mediaError } = await admin.from("memory_media")
       .select("storage_path,mime_type").eq("memory_id", item.id).order("created_at", { ascending: true }).limit(10);
     if (mediaError) throw mediaError;

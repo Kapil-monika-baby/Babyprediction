@@ -44,7 +44,7 @@ Deno.serve(async (req: Request) => {
   const { data: { user }, error: userError } = await userClient.auth.getUser(token);
   if (userError || !user) return json(401, { error: "Your session has expired. Sign in again." });
 
-  let body: { timelineId?: unknown; email?: unknown };
+  let body: { timelineId?: unknown; email?: unknown; name?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -53,6 +53,7 @@ Deno.serve(async (req: Request) => {
 
   const timelineId = typeof body.timelineId === "string" ? body.timelineId.trim() : "";
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const invitedName = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "";
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -89,6 +90,7 @@ Deno.serve(async (req: Request) => {
     const { error: insertError } = await admin.from("memory_invitations").insert({
       timeline_id: timeline.id,
       invited_email: email,
+      invited_name: invitedName || null,
       role: "contributor",
       token_hash: tokenHash,
       invited_by: user.id,
